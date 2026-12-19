@@ -76,6 +76,12 @@ public class MembershipServiceImpl implements MembershipService {
             customer.setFullName(dto.getCustomerFullName() != null && !dto.getCustomerFullName().isEmpty() ? dto.getCustomerFullName() : "Cliente Anónimo");
             customer.setDocumentId(dto.getDocumentId() != null && !dto.getDocumentId().isEmpty() ? dto.getDocumentId() : null);
             customer.setConsentGiven(dto.getConsentGiven() != null ? dto.getConsentGiven() : false);
+            java.util.Random random = new java.util.Random();
+            int pin;
+            do {
+                pin = 1000 + random.nextInt(9000);
+            } while (customerRepository.findByPinZkteco(pin).isPresent());
+            customer.setPinZkteco(pin);
             customer = customerRepository.save(customer);
         }
 

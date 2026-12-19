@@ -40,6 +40,9 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setPhone(dto.getPhone());
         customer.setBirthDate(dto.getBirthDate());
         customer.setProfileImageUrl(dto.getProfileImageUrl());
+        if (dto.getFaceDescriptor() != null && !dto.getFaceDescriptor().isBlank()) {
+            customer.setFaceDescriptor(dto.getFaceDescriptor());
+        }
         customer.setStatus("ACTIVE");
         customer.setConsentGiven(dto.getConsentGiven() != null ? dto.getConsentGiven() : false);
 
@@ -154,7 +157,28 @@ public class CustomerServiceImpl implements CustomerService {
             }
             customer.setProfileImageUrl(dto.getProfileImageUrl());
         }
+        if (dto.getFaceDescriptor() != null && !dto.getFaceDescriptor().isBlank()) {
+            customer.setFaceDescriptor(dto.getFaceDescriptor());
+        }
         
+        return mapToDTO(customerRepository.save(customer));
+    }
+
+    @Override
+    public CustomerDTO updateFaceDescriptor(Long id, String faceDescriptor, String profileImageUrl) {
+        Customer customer = customerRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer not found: " + id));
+
+        if (faceDescriptor != null && !faceDescriptor.isBlank()) {
+            customer.setFaceDescriptor(faceDescriptor);
+        }
+        if (profileImageUrl != null && !profileImageUrl.isBlank() && !profileImageUrl.equals(customer.getProfileImageUrl())) {
+            if (customer.getProfileImageUrl() != null && customer.getProfileImageUrl().contains("cloudinary.com")) {
+                cloudinaryService.deleteImage(customer.getProfileImageUrl());
+            }
+            customer.setProfileImageUrl(profileImageUrl);
+        }
+
         return mapToDTO(customerRepository.save(customer));
     }
 
@@ -173,6 +197,7 @@ public class CustomerServiceImpl implements CustomerService {
             cloudinaryService.deleteImage(customer.getProfileImageUrl());
         }
         customer.setProfileImageUrl(null);
+        customer.setFaceDescriptor(null);
         
         customerRepository.save(customer);
     }
@@ -206,6 +231,7 @@ public class CustomerServiceImpl implements CustomerService {
                 .phone(c.getPhone())
                 .pinZkteco(c.getPinZkteco())
                 .profileImageUrl(c.getProfileImageUrl())
+                .hasFaceDescriptor(c.getFaceDescriptor() != null && !c.getFaceDescriptor().isBlank())
                 .status(c.getStatus())
                 .birthDate(c.getBirthDate())
                 .consentGiven(c.getConsentGiven())

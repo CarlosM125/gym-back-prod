@@ -32,11 +32,18 @@ public class SecurityConfig {
             .cors(cors -> cors.configure(http))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .requestMatchers("/api/v1/auth/**").permitAll()
+                .requestMatchers("/api/v1/auth/login").permitAll()
+                // Kiosk device key validation & scoped facial recognition endpoints
+                .requestMatchers("/api/v1/kiosk-devices/validate").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                .requestMatchers("/api/v1/kiosk-devices/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers("/api/v1/access/**").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                .requestMatchers(HttpMethod.GET, "/api/v1/customers/paged").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/customers/*/face-descriptor").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                .requestMatchers(HttpMethod.POST, "/api/v1/users/upload-image").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
                 // All analytics endpoints require ADMIN level
                 .requestMatchers(HttpMethod.GET, "/api/v1/memberships/historical-stats").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
-                // General authenticated routes
-                .anyRequest().authenticated()
+                // General authenticated ERP routes (strictly exclude ROLE_KIOSK)
+                .anyRequest().hasAnyRole("EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authenticationProvider(authenticationProvider())

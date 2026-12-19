@@ -40,6 +40,9 @@ public class Customer extends BaseEntity {
     @Column(name = "profile_image_url")
     private String profileImageUrl;
 
+    @Column(name = "face_descriptor", columnDefinition = "TEXT")
+    private String faceDescriptor;
+
     @Column(name = "status", length = 20)
     private String status = "ACTIVE"; // ACTIVE, INACTIVE
 

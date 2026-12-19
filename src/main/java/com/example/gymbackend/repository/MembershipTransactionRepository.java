@@ -19,6 +19,7 @@ public interface MembershipTransactionRepository extends JpaRepository<Membershi
     List<Object[]> findFinancialStatsByYear(@Param("year") int year);
 
     List<MembershipTransaction> findByCustomerId(Long customerId);
+    List<MembershipTransaction> findByCustomerIdIn(List<Long> customerIds);
 
     @Query(value = "SELECT p.name as planName, COUNT(DISTINCT t.customer_id) as clients, SUM(t.amount_paid) as revenue " +
             "FROM membership_transactions t " +

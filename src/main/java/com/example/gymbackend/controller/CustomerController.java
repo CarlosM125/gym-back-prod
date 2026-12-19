@@ -50,6 +50,17 @@ public class CustomerController {
                 customerService.updateCustomer(id, dto), "Customer updated successfully"));
     }
 
+    @PutMapping("/{id}/face-descriptor")
+    public ResponseEntity<ApiResponse<CustomerDTO>> updateFaceDescriptor(
+            @PathVariable Long id,
+            @RequestBody java.util.Map<String, String> payload) {
+        String faceDescriptor = payload.get("faceDescriptor");
+        String profileImageUrl = payload.get("profileImageUrl");
+        return ResponseEntity.ok(ApiResponse.success(
+                customerService.updateFaceDescriptor(id, faceDescriptor, profileImageUrl),
+                "Face descriptor updated successfully"));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteCustomer(@PathVariable Long id) {
         customerService.deleteCustomer(id);

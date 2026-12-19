@@ -29,6 +29,12 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
     
     List<Membership> findByCustomerIdIn(List<Long> customerIds);
 
+    @Query("SELECT MAX(COALESCE(m.updatedAt, m.createdAt)) FROM Membership m")
+    java.time.LocalDateTime findMaxMembershipUpdatedAt();
+
+    @Query("SELECT COUNT(m) FROM Membership m")
+    long countAllMemberships();
+
     @Query("SELECT COUNT(DISTINCT m.customer.id) FROM Membership m WHERE " +
            "(:status IS NULL OR m.status = :status) AND " +
            "(:status IS NOT NULL OR (m.status = 'ACTIVE' AND m.endDate >= :today)) AND " +

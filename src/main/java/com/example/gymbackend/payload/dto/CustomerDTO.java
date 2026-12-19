@@ -17,6 +17,8 @@ public class CustomerDTO {
     private LocalDate birthDate;
     private Integer pinZkteco;
     private String profileImageUrl;
+    private String faceDescriptor;
+    private Boolean hasFaceDescriptor;
     private String status;
     private Long homeBranchId;
     private String homeBranchName;

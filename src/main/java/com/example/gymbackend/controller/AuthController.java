@@ -42,6 +42,24 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(response, "Login successful"));
     }
 
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<AuthResponse>> refresh(org.springframework.security.core.Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated() || "anonymousUser".equals(authentication.getName())) {
+            return ResponseEntity.status(401).body(ApiResponse.error("Session expired"));
+        }
+        String username = authentication.getName();
+        User user = userRepository.findByUsername(username).orElse(null);
+        if (user == null || Boolean.FALSE.equals(user.getIsActive())) {
+            return ResponseEntity.status(401).body(ApiResponse.error("User inactive or not found"));
+        }
+
+        final UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+        final String newJwt = jwtUtil.generateToken(userDetails);
+        AuthResponse response = new AuthResponse(newJwt, user.getRole().name(),
+                user.getFirstName() + " " + user.getLastName());
+        return ResponseEntity.ok(ApiResponse.success(response, "Token refreshed"));
+    }
+
     @Data
     static class AuthRequest {
         private String username;
