@@ -17,5 +17,8 @@ public class FaceGalleryItemDTO {
     private String currentPlanName;
     private LocalDate currentStartDate;
     private LocalDate currentEndDate;
+    private Integer maxEntries;
+    private Integer entriesUsed;
+    private Integer entriesRemaining;
     private String membershipStatus;
 }

@@ -24,8 +24,9 @@ public class UserDetailsServiceImpl implements UserDetailsService {
                 .orElseThrow(() -> new UsernameNotFoundException("User not found: " + username));
 
         GrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRole().name());
+        boolean enabled = !Boolean.FALSE.equals(user.getIsActive());
 
-        return new org.springframework.security.core.userdetails.User(
-                user.getUsername(), user.getPasswordHash(), Collections.singleton(authority));
+        return new CustomUserDetails(
+                user.getId(), user.getUsername(), user.getPasswordHash(), enabled, Collections.singleton(authority));
     }
 }

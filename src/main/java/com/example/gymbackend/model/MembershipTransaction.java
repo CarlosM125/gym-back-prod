@@ -33,4 +33,10 @@ public class MembershipTransaction extends BaseEntity {
 
     @Column(name = "transaction_date")
     private LocalDateTime transactionDate;
+
+    @Column(name = "payment_method", length = 30)
+    private String paymentMethod; // EFECTIVO, TRANSFERENCIA, TARJETA
+
+    @Column(name = "recorded_by", length = 100)
+    private String recordedBy;
 }

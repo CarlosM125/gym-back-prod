@@ -4,16 +4,18 @@ spring:
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/postgres}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:Gym@2025}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
       ddl-auto: ${DDL_AUTO:update}
-    show-sql: true
+    show-sql: ${SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: ${FORMAT_SQL:false}
         dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          time_zone: America/Guayaquil
 
 server:
   port: ${PORT:8080}
@@ -22,11 +24,26 @@ cors:
   allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
 
 cloudinary:
-  url: ${CLOUDINARY_URL:cloudinary://241373855128489:-3GUz1vsWQu-rxIBxreh_5qGCfc@deq0lcxzc}
+  url: ${CLOUDINARY_URL:}
 
 gemini:
   api-key: ${GEMINI_API_KEY:}
 
 jwt:
-  secret: ${JWT_SECRET:FriendsFitnessGymPersistentJwtSecretKey2026DoNotShareProduction!}
+  secret: ${JWT_SECRET:}
   expiration-days: ${JWT_EXPIRATION_DAYS:7}
+
+cron:
+  secret: ${CRON_SECRET:}
+
+lopdp:
+  privacy-policy-version: ${LOPDP_POLICY_VERSION:2026-04-v1}
+  biometric-retention-months: ${LOPDP_BIOMETRIC_RETENTION_MONTHS:12}
+  auto-purge-biometrics: ${LOPDP_AUTO_PURGE_BIOMETRICS:false}
+
+mail:
+  from: ${MAIL_FROM:Friends Fitness <onboarding@resend.dev>}
+  cash-report:
+    recipients: ${CASH_REPORT_RECIPIENTS:}
+  resend:
+    api-key: ${RESEND_API_KEY:}

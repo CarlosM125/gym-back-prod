@@ -1,0 +1,20 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Database backups (contain personal data - never commit)
+*.sql
+!docs/*.sql
+*.sql.enc
+*.dump
+
+# Build outputs (avoid committing compiled classes or application.yml copies)
+target/
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

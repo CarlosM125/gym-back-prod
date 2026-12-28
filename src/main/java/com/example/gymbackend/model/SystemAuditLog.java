@@ -39,5 +39,5 @@ public class SystemAuditLog {
     private Long performedBy;
 
     @Column(name = "performed_at")
-    private LocalDateTime performedAt = LocalDateTime.now();
+    private LocalDateTime performedAt = com.example.gymbackend.util.AppTime.now();
 }

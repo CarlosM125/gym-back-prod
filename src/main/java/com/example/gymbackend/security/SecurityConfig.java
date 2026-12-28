@@ -36,10 +36,33 @@ public class SecurityConfig {
                 // Kiosk device key validation & scoped facial recognition endpoints
                 .requestMatchers("/api/v1/kiosk-devices/validate").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
                 .requestMatchers("/api/v1/kiosk-devices/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers("/api/v1/access/logs", "/api/v1/access/customer/**").hasAnyRole("EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
                 .requestMatchers("/api/v1/access/**").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
                 .requestMatchers(HttpMethod.GET, "/api/v1/customers/paged").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
                 .requestMatchers(HttpMethod.PUT, "/api/v1/customers/*/face-descriptor").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                .requestMatchers(HttpMethod.GET, "/api/v1/customers/biometrics/inactive-summary", "/api/v1/customers/audit-logs").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/biometrics/purge-inactive").hasAnyRole("CRON", "ADMIN_TI", "ADMIN_GYM")
                 .requestMatchers(HttpMethod.POST, "/api/v1/users/upload-image").hasAnyRole("KIOSK", "EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                // Products catalog mutations require Admin; viewing & selling allowed for receptionists
+                .requestMatchers(HttpMethod.POST, "/api/v1/products").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/products/{id}").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                // Finance ERP module: categories, recurring fixed expenses, owner equity & P&L/SRI exports require Admin; daily expenses/consumptions allowed for receptionists & admins
+                .requestMatchers(HttpMethod.POST, "/api/v1/finance/categories").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers(HttpMethod.POST, "/api/v1/finance/recurring/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/finance/recurring/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers("/api/v1/finance/equity/**", "/api/v1/finance/pnl/**", "/api/v1/finance/exports/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers("/api/v1/finance/**").hasAnyRole("EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
+                // Purchases, Suppliers & Kardex Inventory ERP module (Admin only)
+                .requestMatchers("/api/v1/purchases/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                // Payroll & Employees ERP module (Admin only)
+                .requestMatchers("/api/v1/payroll/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                // Phase 5: Local-First Operations, Backups 3-2-1, Data Warehouse ETL & Retention
+                .requestMatchers(HttpMethod.POST, "/api/v1/operations/runs", "/api/v1/operations/dw/refresh").hasAnyRole("CRON", "ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers(HttpMethod.GET, "/api/v1/operations/dw/export-sql").hasAnyRole("CRON", "ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers("/api/v1/operations/**").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                // Automated & manual daily cash close email endpoints
+                .requestMatchers(HttpMethod.POST, "/api/v1/cash-register/send-daily-report").hasAnyRole("CRON", "ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers("/api/v1/cash-register/daily-report/preview", "/api/v1/cash-register/reports").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
                 // All analytics endpoints require ADMIN level
                 .requestMatchers(HttpMethod.GET, "/api/v1/memberships/historical-stats").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
                 // General authenticated ERP routes (strictly exclude ROLE_KIOSK)

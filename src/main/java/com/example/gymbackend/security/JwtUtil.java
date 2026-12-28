@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
@@ -11,11 +12,13 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
 
+@Slf4j
 @Component
 public class JwtUtil {
 
@@ -23,7 +26,7 @@ public class JwtUtil {
     private final long expirationMillis;
 
     public JwtUtil(
-            @Value("${jwt.secret:FriendsFitnessGymPersistentJwtSecretKey2026DoNotShareProduction!}") String secret,
+            @Value("${jwt.secret:}") String secret,
             @Value("${jwt.expiration-days:7}") long expirationDays) {
         this.secretKey = buildSigningKey(secret);
         long safeDays = expirationDays > 0 ? expirationDays : 7;
@@ -32,6 +35,12 @@ public class JwtUtil {
 
     private Key buildSigningKey(String secret) {
         try {
+            if (secret == null || secret.isBlank()) {
+                log.warn("JWT_SECRET no está configurado; generando clave efímera aleatoria en memoria. Configure JWT_SECRET en las variables de entorno de producción.");
+                byte[] randomKey = new byte[32];
+                new SecureRandom().nextBytes(randomKey);
+                return Keys.hmacShaKeyFor(randomKey);
+            }
             // Deterministic SHA-256 ensures a valid 256-bit key regardless of env var length
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] keyBytes = digest.digest(secret.getBytes(StandardCharsets.UTF_8));

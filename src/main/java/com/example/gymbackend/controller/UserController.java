@@ -4,12 +4,14 @@ import com.example.gymbackend.payload.dto.UserDTO;
 import com.example.gymbackend.payload.response.ApiResponse;
 import com.example.gymbackend.service.UserService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/v1/users")
 @RequiredArgsConstructor
@@ -26,9 +28,14 @@ public class UserController {
             java.util.Map<String, String> response = new java.util.HashMap<>();
             response.put("url", url);
             return ResponseEntity.ok(ApiResponse.success(response, "Image uploaded successfully"));
+        } catch (IllegalStateException e) {
+            log.warn("Image upload rejected due to configuration: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error(e.getMessage()));
         } catch (Exception e) {
+            log.error("Image upload failed", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(ApiResponse.error("Image upload failed: " + e.getMessage()));
+                    .body(ApiResponse.error("Error al subir la imagen."));
         }
     }
 

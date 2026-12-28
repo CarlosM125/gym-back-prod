@@ -4,11 +4,13 @@ import com.example.gymbackend.model.MarketingProposal;
 import com.example.gymbackend.payload.response.ApiResponse;
 import com.example.gymbackend.service.MarketingAgentService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/v1/marketing")
 @RequiredArgsConstructor
@@ -34,7 +36,9 @@ public class MarketingController {
             String result = marketingAgentService.runDailyAnalysis();
             return ResponseEntity.ok(ApiResponse.success(result, "Análisis ejecutado"));
         } catch (Exception e) {
-            return ResponseEntity.ok(ApiResponse.error("Error ejecutando análisis: " + e.getMessage()));
+            log.error("Error ejecutando análisis de marketing", e);
+            return ResponseEntity.internalServerError()
+                    .body(ApiResponse.error("Error interno ejecutando el análisis de marketing."));
         }
     }
 }

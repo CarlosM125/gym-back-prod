@@ -7,10 +7,13 @@ import com.example.gymbackend.payload.dto.FaceGalleryItemDTO;
 import com.example.gymbackend.payload.response.ApiResponse;
 import com.example.gymbackend.service.AccessService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/access")
@@ -40,7 +43,25 @@ public class AccessController {
     }
 
     @GetMapping("/gallery-version")
-    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getGalleryVersion() {
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getGalleryVersion() {
         return ResponseEntity.ok(ApiResponse.success(accessService.getGalleryVersion(), "Gallery version loaded"));
+    }
+
+    @GetMapping("/logs")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getAccessLogsReport(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) Long branchId,
+            @RequestParam(required = false) String search) {
+        return ResponseEntity.ok(ApiResponse.success(
+                accessService.getAccessLogsReport(fromDate, toDate, branchId, search),
+                "Access logs report loaded"));
+    }
+
+    @GetMapping("/customer/{customerId}")
+    public ResponseEntity<ApiResponse<List<AccessLogDTO>>> getCustomerAccessLogs(@PathVariable Long customerId) {
+        return ResponseEntity.ok(ApiResponse.success(
+                accessService.getCustomerAccessLogs(customerId),
+                "Customer access logs loaded"));
     }
 }

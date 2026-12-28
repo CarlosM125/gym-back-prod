@@ -26,9 +26,15 @@ public class MembershipPlan extends BaseEntity {
     @Column(name = "duration_months")
     private Integer durationMonths;
 
-    // Legacy column from older schema version. Required because production DB still has this column as NOT NULL.
+    // Legacy NOT NULL column — also used directly when durationUnit = 'DAYS'
     @Column(name = "duration_days", nullable = false)
-    private Integer durationDays = 0;
+    private Integer durationDays = 30;
+
+    @Column(name = "duration_unit", length = 15)
+    private String durationUnit = "MONTHS"; // MONTHS or DAYS
+
+    @Column(name = "max_entries")
+    private Integer maxEntries; // null = unlimited entries
 
     @Column(name = "is_promotion")
     private Boolean isPromotion;
@@ -39,10 +45,21 @@ public class MembershipPlan extends BaseEntity {
     @PrePersist
     @PreUpdate
     public void syncLegacyFields() {
-        if (this.durationMonths != null) {
-            this.durationDays = this.durationMonths * 30;
+        if ("DAYS".equalsIgnoreCase(this.durationUnit)) {
+            if (this.durationDays == null || this.durationDays <= 0) {
+                this.durationDays = 30;
+            }
+            if (this.durationMonths == null) {
+                this.durationMonths = Math.max(1, (int) Math.round(this.durationDays / 30.0));
+            }
         } else {
-            this.durationDays = 0;
+            this.durationUnit = "MONTHS";
+            if (this.durationMonths != null && this.durationMonths > 0) {
+                this.durationDays = this.durationMonths * 30;
+            } else {
+                this.durationMonths = 1;
+                this.durationDays = 30;
+            }
         }
     }
 }

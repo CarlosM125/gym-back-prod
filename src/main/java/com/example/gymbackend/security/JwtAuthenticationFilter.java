@@ -7,6 +7,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -18,6 +19,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -34,6 +37,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final UserDetailsService userDetailsService;
     private final KioskDeviceRepository kioskDeviceRepository;
 
+    @Value("${cron.secret:}")
+    private String cronSecret;
+
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request,
                                     @NonNull HttpServletResponse response,
@@ -47,7 +53,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 final String username = jwtUtil.extractUsername(jwt);
                 if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                     UserDetails userDetails = this.userDetailsService.loadUserByUsername(username);
-                    if (jwtUtil.validateToken(jwt, userDetails)) {
+                    if (userDetails.isEnabled() && jwtUtil.validateToken(jwt, userDetails)) {
                         UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                                 userDetails, null, userDetails.getAuthorities()
                         );
@@ -87,6 +93,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 } catch (Exception ignored) {
                     // Invalid kiosk key
                 }
+            }
+        }
+
+        // Fallback 2: authenticate automated scheduled jobs (e.g. Cloudflare Workers Cron) via X-Cron-Secret
+        if (SecurityContextHolder.getContext().getAuthentication() == null
+                && cronSecret != null && !cronSecret.isBlank()) {
+            final String incomingCronSecret = request.getHeader("X-Cron-Secret");
+            if (incomingCronSecret != null && !incomingCronSecret.isBlank()
+                    && MessageDigest.isEqual(
+                            incomingCronSecret.trim().getBytes(StandardCharsets.UTF_8),
+                            cronSecret.trim().getBytes(StandardCharsets.UTF_8))) {
+                UsernamePasswordAuthenticationToken cronAuth = new UsernamePasswordAuthenticationToken(
+                        "cron:scheduler",
+                        null,
+                        List.of(new SimpleGrantedAuthority("ROLE_CRON"))
+                );
+                cronAuth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(cronAuth);
             }
         }
 

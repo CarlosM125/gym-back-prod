@@ -15,6 +15,9 @@ public class MembershipPlanDTO {
     private String description;
     private Double priceAmount;
     private Integer durationMonths;
+    private Integer durationDays;
+    private String durationUnit; // MONTHS or DAYS
+    private Integer maxEntries;  // null = unlimited
     private Boolean isPromotion;
     private Boolean isActive;
 }

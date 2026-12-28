@@ -16,5 +16,7 @@ public class CustomerHistoryDTO {
     private LocalDateTime transactionDate;
     private String planName;
     private Double amountPaid;
+    private String paymentMethod;
+    private String recordedBy;
     private String branchName;
 }

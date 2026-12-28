@@ -4,6 +4,7 @@ import com.example.gymbackend.model.*;
 import com.example.gymbackend.payload.dto.*;
 import com.example.gymbackend.repository.*;
 import com.example.gymbackend.service.AccessService;
+import com.example.gymbackend.util.AppTime;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,8 +20,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AccessServiceImpl implements AccessService {
 
-    private static final ZoneId DEFAULT_ZONE = ZoneId.of("America/Guayaquil");
-
     private final CustomerRepository customerRepository;
     private final MembershipRepository membershipRepository;
     private final MembershipTransactionRepository transactionRepository;
@@ -33,6 +32,9 @@ public class AccessServiceImpl implements AccessService {
         int warningDays = (request.getWarningDays() != null && request.getWarningDays() >= 0)
                 ? request.getWarningDays()
                 : 5;
+        int warningEntries = (request.getWarningEntries() != null && request.getWarningEntries() >= 0)
+                ? request.getWarningEntries()
+                : 3;
         String source = (request.getSource() != null && !request.getSource().isBlank())
                 ? request.getSource()
                 : "PC_KIOSK";
@@ -51,12 +53,17 @@ public class AccessServiceImpl implements AccessService {
         }
 
         Membership latestMembership = findRelevantMembership(customer.getId());
-        String planName = findLatestPlanName(customer.getId());
+        String planName = resolvePlanName(latestMembership, customer.getId());
 
         String accessStatus;
         Long daysRemaining = null;
         LocalDate startDate = null;
         LocalDate endDate = null;
+        Integer maxEntries = null;
+        Integer entriesUsed = null;
+        Integer entriesRemaining = null;
+        boolean entryCounted = false;
+        boolean alreadyEnteredToday = false;
         String message;
 
         if (latestMembership == null || latestMembership.getEndDate() == null) {
@@ -66,36 +73,85 @@ public class AccessServiceImpl implements AccessService {
             startDate = latestMembership.getStartDate();
             endDate = latestMembership.getEndDate();
             daysRemaining = ChronoUnit.DAYS.between(today, endDate);
+            maxEntries = latestMembership.getMaxEntries();
+            int currentUsed = latestMembership.getEntriesUsed() != null ? latestMembership.getEntriesUsed() : 0;
+            alreadyEnteredToday = accessLogRepository.existsByMembershipIdAndAccessDateAndEntryCountedTrue(
+                    latestMembership.getId(), today);
 
-            if (daysRemaining < 0) {
+            if (daysRemaining <= 0) {
                 accessStatus = "EXPIRED";
-                long absDays = Math.abs(daysRemaining);
-                message = "Membresía vencida hace " + absDays + (absDays == 1 ? " día" : " días");
-            } else if (daysRemaining == 0) {
-                accessStatus = "EXPIRING_SOON";
-                message = "¡Atención! Tu membresía vence HOY";
-            } else if (daysRemaining <= warningDays) {
-                accessStatus = "EXPIRING_SOON";
-                message = "¡Cerca de caducar! Te " + (daysRemaining == 1 ? "queda 1 día" : "quedan " + daysRemaining + " días");
+                entriesUsed = currentUsed;
+                entriesRemaining = maxEntries != null ? Math.max(0, maxEntries - currentUsed) : null;
+                if (daysRemaining == 0) {
+                    message = "¡Tu membresía vence hoy! — Debes renovar hoy para entrenar";
+                } else {
+                    long absDays = Math.abs(daysRemaining);
+                    message = absDays == 1
+                            ? "Membresía vencida — Venció ayer"
+                            : "Membresía vencida hace " + absDays + " días";
+                }
+            } else if (maxEntries != null && currentUsed >= maxEntries && !alreadyEnteredToday) {
+                accessStatus = "NO_ENTRIES";
+                entriesUsed = currentUsed;
+                entriesRemaining = 0;
+                message = String.format("Cupos agotados (ya usaste %d de %d ingresos) — Renueva en recepción", currentUsed, maxEntries);
             } else {
-                accessStatus = "ACTIVE";
-                message = "¡Bienvenido! Membresía vigente";
+                // Valid membership! Count max 1 entry per calendar day
+                if (!alreadyEnteredToday) {
+                    currentUsed += 1;
+                    latestMembership.setEntriesUsed(currentUsed);
+                    membershipRepository.save(latestMembership);
+                    entryCounted = true;
+                }
+                entriesUsed = currentUsed;
+                entriesRemaining = maxEntries != null ? Math.max(0, maxEntries - currentUsed) : null;
+
+                boolean lowDays = daysRemaining <= warningDays;
+                boolean lowEntries = entriesRemaining != null && entriesRemaining <= warningEntries;
+
+                if (lowDays || lowEntries) {
+                    accessStatus = "EXPIRING_SOON";
+                    if (entriesRemaining != null && entriesRemaining == 0) {
+                        message = String.format("¡Hoy es tu último ingreso! (%d/%d usados) — Renueva para tu próxima visita", currentUsed, maxEntries);
+                    } else if (lowEntries && !lowDays) {
+                        message = entriesRemaining == 1
+                                ? "¡Pocos ingresos! Después de hoy te queda 1 ingreso más"
+                                : "¡Pocos ingresos! Después de hoy te quedan " + entriesRemaining + " ingresos";
+                    } else if (daysRemaining == 1) {
+                        message = "¡Hoy es tu último día de entrenamiento! — Tu pago vence mañana";
+                    } else if (lowEntries) {
+                        message = String.format("¡Cerca de caducar! Tu pago es en %d días y te %s",
+                                daysRemaining,
+                                entriesRemaining == 1 ? "queda 1 ingreso más" : "quedan " + entriesRemaining + " ingresos");
+                    } else {
+                        message = "¡Cerca de caducar! Tu membresía vence en " + daysRemaining + " días";
+                    }
+                } else {
+                    accessStatus = "ACTIVE";
+                    message = alreadyEnteredToday
+                            ? "¡Bienvenido de nuevo! (Ingreso de hoy ya contabilizado)"
+                            : "¡Bienvenido! Membresía vigente";
+                }
             }
         }
 
-        // Save attendance log (deduplicated within 60 seconds for the same customer)
-        boolean shouldLog = true;
-        Optional<AccessLog> lastLog = accessLogRepository.findFirstByCustomerIdOrderByCheckedAtDesc(customer.getId());
-        if (lastLog.isPresent() && lastLog.get().getCheckedAt() != null) {
-            long secondsSinceLast = Math.abs(ChronoUnit.SECONDS.between(lastLog.get().getCheckedAt(), now));
-            if (secondsSinceLast < 60) {
-                shouldLog = false;
+        // Save attendance log (always save if entryCounted=true; deduplicate repeat non-counted scans within 60s)
+        boolean shouldLog = entryCounted;
+        if (!shouldLog) {
+            shouldLog = true;
+            Optional<AccessLog> lastLog = accessLogRepository.findFirstByCustomerIdOrderByCheckedAtDesc(customer.getId());
+            if (lastLog.isPresent() && lastLog.get().getCheckedAt() != null) {
+                long secondsSinceLast = Math.abs(ChronoUnit.SECONDS.between(lastLog.get().getCheckedAt(), now));
+                if (secondsSinceLast < 60) {
+                    shouldLog = false;
+                }
             }
         }
 
         if (shouldLog) {
             AccessLog log = new AccessLog();
             log.setCustomer(customer);
+            log.setMembership(latestMembership);
             Branch branch = null;
             if (request.getBranchId() != null) {
                 branch = branchRepository.findById(request.getBranchId()).orElse(null);
@@ -108,6 +164,10 @@ public class AccessServiceImpl implements AccessService {
             log.setDocumentId(customer.getDocumentId());
             log.setAccessStatus(accessStatus);
             log.setDaysRemaining(daysRemaining != null ? daysRemaining.intValue() : null);
+            log.setMaxEntries(maxEntries);
+            log.setEntriesRemaining(entriesRemaining);
+            log.setEntryCounted(entryCounted);
+            log.setAccessDate(today);
             log.setPlanName(planName);
             log.setSource(source);
             log.setConfidence(request.getConfidence());
@@ -127,6 +187,11 @@ public class AccessServiceImpl implements AccessService {
                 .startDate(startDate)
                 .endDate(endDate)
                 .daysRemaining(daysRemaining)
+                .maxEntries(maxEntries)
+                .entriesUsed(entriesUsed)
+                .entriesRemaining(entriesRemaining)
+                .entryCounted(entryCounted)
+                .alreadyEnteredToday(alreadyEnteredToday)
                 .message(message)
                 .checkedAt(now)
                 .build();
@@ -140,7 +205,7 @@ public class AccessServiceImpl implements AccessService {
             return Collections.emptyList();
         }
 
-        LocalDate today = LocalDate.now(DEFAULT_ZONE);
+        LocalDate today = AppTime.today();
         List<Long> customerIds = enrolled.stream().map(Customer::getId).collect(Collectors.toList());
 
         Map<Long, Membership> relevantMemMap = new HashMap<>();
@@ -178,19 +243,40 @@ public class AccessServiceImpl implements AccessService {
         return enrolled.stream().map(c -> {
             Membership mem = relevantMemMap.get(c.getId());
             String memStatus = "NONE";
+            Integer maxEntries = null;
+            Integer entriesUsed = null;
+            Integer entriesRemaining = null;
+            String pName = planNameMap.getOrDefault(c.getId(), "Membresía");
+
             if (mem != null && mem.getEndDate() != null) {
-                memStatus = mem.getEndDate().isBefore(today) ? "EXPIRED" : "ACTIVE";
+                if (mem.getPlan() != null && mem.getPlan().getName() != null) {
+                    pName = mem.getPlan().getName();
+                }
+                maxEntries = mem.getMaxEntries();
+                entriesUsed = mem.getEntriesUsed() != null ? mem.getEntriesUsed() : 0;
+                entriesRemaining = maxEntries != null ? Math.max(0, maxEntries - entriesUsed) : null;
+
+                if (!mem.getEndDate().isAfter(today)) {
+                    memStatus = "EXPIRED";
+                } else if (maxEntries != null && entriesUsed >= maxEntries) {
+                    memStatus = "NO_ENTRIES";
+                } else {
+                    memStatus = "ACTIVE";
+                }
             }
+            // LOPDP Art. 10 (data minimization): omit documentId from bulk kiosk face gallery response
             return FaceGalleryItemDTO.builder()
                     .id(c.getId())
                     .fullName(c.getFullName())
-                    .documentId(c.getDocumentId())
                     .pinZkteco(c.getPinZkteco())
                     .profileImageUrl(c.getProfileImageUrl())
                     .faceDescriptor(c.getFaceDescriptor())
-                    .currentPlanName(planNameMap.getOrDefault(c.getId(), "Membresía"))
+                    .currentPlanName(pName)
                     .currentStartDate(mem != null ? mem.getStartDate() : null)
                     .currentEndDate(mem != null ? mem.getEndDate() : null)
+                    .maxEntries(maxEntries)
+                    .entriesUsed(entriesUsed)
+                    .entriesRemaining(entriesRemaining)
                     .membershipStatus(memStatus)
                     .build();
         }).collect(Collectors.toList());
@@ -213,18 +299,7 @@ public class AccessServiceImpl implements AccessService {
     @Transactional(readOnly = true)
     public List<AccessLogDTO> getRecentAccessLogs() {
         return accessLogRepository.findTop20ByOrderByCheckedAtDesc().stream()
-                .map(log -> AccessLogDTO.builder()
-                        .id(log.getId())
-                        .customerId(log.getCustomer() != null ? log.getCustomer().getId() : null)
-                        .customerName(log.getCustomerName())
-                        .documentId(log.getDocumentId())
-                        .profileImageUrl(log.getCustomer() != null ? log.getCustomer().getProfileImageUrl() : null)
-                        .accessStatus(log.getAccessStatus())
-                        .daysRemaining(log.getDaysRemaining())
-                        .planName(log.getPlanName())
-                        .source(log.getSource())
-                        .checkedAt(log.getCheckedAt())
-                        .build())
+                .map(this::toLogDTO)
                 .collect(Collectors.toList());
     }
 
@@ -251,6 +326,77 @@ public class AccessServiceImpl implements AccessService {
         return res;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> getAccessLogsReport(LocalDate fromDate, LocalDate toDate, Long branchId, String search) {
+        LocalDate start = fromDate != null ? fromDate : AppTime.today();
+        LocalDate end = toDate != null ? toDate : start;
+
+        List<AccessLog> logs = accessLogRepository.findFilteredLogs(
+                start.atStartOfDay(),
+                end.atTime(23, 59, 59),
+                branchId,
+                search != null ? search.trim() : null
+        );
+
+        List<AccessLogDTO> dtoList = logs.stream().map(this::toLogDTO).collect(Collectors.toList());
+
+        long countedEntries = logs.stream()
+                .filter(l -> Boolean.TRUE.equals(l.getEntryCounted()))
+                .count();
+        long deniedEntries = logs.stream()
+                .filter(l -> "EXPIRED".equals(l.getAccessStatus())
+                        || "NO_ENTRIES".equals(l.getAccessStatus())
+                        || "NO_MEMBERSHIP".equals(l.getAccessStatus()))
+                .count();
+        long uniqueCustomers = logs.stream()
+                .filter(l -> l.getCustomer() != null)
+                .map(l -> l.getCustomer().getId())
+                .distinct()
+                .count();
+
+        Map<String, Object> summary = new HashMap<>();
+        summary.put("totalScans", logs.size());
+        summary.put("countedEntries", countedEntries);
+        summary.put("uniqueCustomers", uniqueCustomers);
+        summary.put("deniedEntries", deniedEntries);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("summary", summary);
+        result.put("logs", dtoList);
+        result.put("fromDate", start);
+        result.put("toDate", end);
+        return result;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AccessLogDTO> getCustomerAccessLogs(Long customerId) {
+        return accessLogRepository.findByCustomerIdOrderByCheckedAtDesc(customerId).stream()
+                .map(this::toLogDTO)
+                .collect(Collectors.toList());
+    }
+
+    private AccessLogDTO toLogDTO(AccessLog log) {
+        return AccessLogDTO.builder()
+                .id(log.getId())
+                .customerId(log.getCustomer() != null ? log.getCustomer().getId() : null)
+                .customerName(log.getCustomerName())
+                .documentId(log.getDocumentId())
+                .profileImageUrl(log.getCustomer() != null ? log.getCustomer().getProfileImageUrl() : null)
+                .branchName(log.getBranch() != null ? log.getBranch().getName() : null)
+                .accessStatus(log.getAccessStatus())
+                .daysRemaining(log.getDaysRemaining())
+                .maxEntries(log.getMaxEntries())
+                .entriesRemaining(log.getEntriesRemaining())
+                .entryCounted(log.getEntryCounted() != null ? log.getEntryCounted() : true)
+                .accessDate(log.getAccessDate() != null ? log.getAccessDate() : (log.getCheckedAt() != null ? log.getCheckedAt().toLocalDate() : null))
+                .planName(log.getPlanName())
+                .source(log.getSource())
+                .checkedAt(log.getCheckedAt())
+                .build();
+    }
+
     private Customer findCustomer(AccessCheckRequestDTO request) {
         if (request.getCustomerId() != null) {
             return customerRepository.findById(request.getCustomerId()).orElse(null);
@@ -265,12 +411,10 @@ public class AccessServiceImpl implements AccessService {
     }
 
     private ZoneId resolveZone(Customer customer) {
-        try {
-            if (customer != null && customer.getHomeBranch() != null && customer.getHomeBranch().getTimezone() != null) {
-                return ZoneId.of(customer.getHomeBranch().getTimezone());
-            }
-        } catch (Exception ignored) {}
-        return DEFAULT_ZONE;
+        if (customer != null && customer.getHomeBranch() != null) {
+            return AppTime.resolveZone(customer.getHomeBranch().getTimezone());
+        }
+        return AppTime.DEFAULT_ZONE;
     }
 
     private Membership findRelevantMembership(Long customerId) {
@@ -289,7 +433,10 @@ public class AccessServiceImpl implements AccessService {
                 .orElse(null);
     }
 
-    private String findLatestPlanName(Long customerId) {
+    private String resolvePlanName(Membership membership, Long customerId) {
+        if (membership != null && membership.getPlan() != null && membership.getPlan().getName() != null) {
+            return membership.getPlan().getName();
+        }
         return transactionRepository.findByCustomerId(customerId).stream()
                 .filter(tx -> tx.getPlan() != null && tx.getPlan().getName() != null)
                 .max(Comparator.comparing(tx -> tx.getTransactionDate() != null ? tx.getTransactionDate() : LocalDateTime.MIN))

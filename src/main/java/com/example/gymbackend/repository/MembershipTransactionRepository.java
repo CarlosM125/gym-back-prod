@@ -38,4 +38,14 @@ public interface MembershipTransactionRepository extends JpaRepository<Membershi
             @Param("planId") Long planId, 
             @Param("startDate") java.time.LocalDateTime startDate, 
             @Param("endDate") java.time.LocalDateTime endDate);
+
+    @Query("SELECT t FROM MembershipTransaction t WHERE " +
+           "(:branchId IS NULL OR t.branch.id = :branchId) AND " +
+           "COALESCE(t.createdAt, t.transactionDate) >= :startDate AND " +
+           "COALESCE(t.createdAt, t.transactionDate) < :endDateExclusive " +
+           "ORDER BY COALESCE(t.createdAt, t.transactionDate) DESC")
+    List<MembershipTransaction> findForCashRegister(
+            @Param("branchId") Long branchId,
+            @Param("startDate") java.time.LocalDateTime startDate,
+            @Param("endDateExclusive") java.time.LocalDateTime endDateExclusive);
 }

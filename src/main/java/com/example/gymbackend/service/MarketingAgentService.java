@@ -49,7 +49,7 @@ public class MarketingAgentService {
         }
 
         // 1. Recopilar datos reales del ERP
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.example.gymbackend.util.AppTime.today();
         LocalDate in10Days = today.plusDays(10);
         LocalDate ago30Days = today.minusDays(30);
 
@@ -84,51 +84,52 @@ public class MarketingAgentService {
 
         long totalTransactions = transactionRepository.count();
 
-        // Nombres de clientes en riesgo (por vencer)
-        String atRiskNames = expiringNext10.stream()
-                .limit(5)
-                .map(m -> m.getCustomer() != null ? m.getCustomer().getFullName() : "Cliente")
-                .collect(Collectors.joining(", "));
+        // LOPDP (Art. 10 Minimización y Art. 56 Transferencias Internacionales):
+        // Nunca enviar nombres, cédulas, correos ni datos personales identificables a APIs externas de IA.
+        // Solo se envían métricas estadísticas agregadas y anónimas.
+        double riskPercentage = activeMemberships > 0
+                ? (expiringNext10.size() * 100.0) / activeMemberships
+                : 0.0;
 
-        // 2. Construir el prompt para Gemini
+        // 2. Construir el prompt para Gemini (100% anónimo y agregado)
         String prompt = buildPrompt(
                 today.toString(),
                 totalActiveCustomers,
                 activeMemberships,
                 expiringNext10.size(),
+                riskPercentage,
                 recentlyExpired,
                 totalRevenueYear,
                 totalTransactions,
-                topPlanName,
-                atRiskNames
+                topPlanName
         );
 
         // 3. Llamar a la API de Gemini
-        String geminiResponse = callGemini(prompt);
-        if (geminiResponse == null) {
-            return lastGeminiError != null ? lastGeminiError : "Error al contactar la API de Gemini.";
+        GeminiCallResult geminiResult = callGemini(prompt);
+        if (geminiResult.responseText == null) {
+            return geminiResult.errorMessage != null ? geminiResult.errorMessage : "Error al contactar la API de Gemini.";
         }
 
         // 4. Parsear y guardar propuestas
-        int saved = parseAndSaveProposals(geminiResponse);
+        int saved = parseAndSaveProposals(geminiResult.responseText);
         String result = String.format("✅ Análisis completado. %d propuestas generadas y guardadas.", saved);
         log.info(result);
         return result;
     }
 
-    // ─── Construir prompt con datos reales ───────────────────────────────────
-    private String buildPrompt(String fecha, long clientes, long activas, int porVencer,
-                                long vencidas, double ingresos, long transacciones,
-                                String topPlan, String enRiesgo) {
-        return String.format("""
+    // ─── Construir prompt con métricas agregadas y anónimas (LOPDP Art. 10/56) ──
+    String buildPrompt(String fecha, long clientes, long activas, int porVencer,
+                       double porcentajeRiesgo, long vencidas, double ingresos,
+                       long transacciones, String topPlan) {
+        return String.format(java.util.Locale.US, """
                 Eres el agente de marketing de Friends Fitness, un gimnasio en Ecuador.
-                Analiza estos datos reales del negocio y genera exactamente 4 propuestas
+                Analiza estas métricas agregadas y anónimas del negocio y genera exactamente 4 propuestas
                 de marketing o retención. Sé específico y práctico para un negocio local pequeño.
 
-                DATOS REALES (Fecha: %s):
+                MÉTRICAS AGREGADAS (Fecha: %s):
                 - Clientes activos: %d
                 - Membresías vigentes: %d
-                - Membresías por vencer en los próximos 10 días: %d (clientes: %s)
+                - Membresías por vencer en los próximos 10 días: %d (%.1f%% de las vigentes)
                 - Membresías vencidas sin renovar (último mes): %d
                 - Ingresos acumulados del año: $%.2f
                 - Total de transacciones históricas: %d
@@ -144,15 +145,14 @@ public class MarketingAgentService {
                   }
                 ]
                 """,
-                fecha, clientes, activas, porVencer, enRiesgo.isBlank() ? "ninguno" : enRiesgo,
+                fecha, clientes, activas, porVencer, porcentajeRiesgo,
                 vencidas, ingresos, transacciones, topPlan);
     }
 
-    // ─── Llamada HTTP a Gemini 2.0 Flash ─────────────────────────────────────
-    private String lastGeminiError = null;
+    private record GeminiCallResult(String responseText, String errorMessage) {}
 
-    private String callGemini(String prompt) {
-        lastGeminiError = null;
+    // ─── Llamada HTTP a Gemini Flash ─────────────────────────────────────────
+    private GeminiCallResult callGemini(String prompt) {
         try {
             RestTemplate restTemplate = new RestTemplate();
             HttpHeaders headers = new HttpHeaders();
@@ -171,20 +171,17 @@ public class MarketingAgentService {
 
             ObjectMapper mapper = new ObjectMapper();
             JsonNode root = mapper.readTree(response.getBody());
-            return root.path("candidates").get(0)
-                       .path("content").path("parts").get(0)
-                       .path("text").asText();
+            String text = root.path("candidates").get(0)
+                    .path("content").path("parts").get(0)
+                    .path("text").asText();
+            return new GeminiCallResult(text, null);
 
         } catch (HttpClientErrorException e) {
-            // Google nos dice exactamente qué está mal (ej: clave inválida)
-            String detail = e.getResponseBodyAsString();
-            log.error("Error HTTP desde Gemini [{}]: {}", e.getStatusCode(), detail);
-            lastGeminiError = "Error Gemini [" + e.getStatusCode() + "]: " + detail;
-            return null;
+            log.error("Error HTTP desde Gemini [{}]: {}", e.getStatusCode(), e.getResponseBodyAsString());
+            return new GeminiCallResult(null, "Error al consultar la API de IA [" + e.getStatusCode() + "].");
         } catch (Exception e) {
             log.error("Error llamando a Gemini: {}", e.getMessage());
-            lastGeminiError = "Error de red: " + e.getMessage();
-            return null;
+            return new GeminiCallResult(null, "Error de comunicación con el servicio de IA.");
         }
     }
 
@@ -195,7 +192,7 @@ public class MarketingAgentService {
             List<Map<String, String>> proposals = mapper.readValue(
                     jsonText, new TypeReference<List<Map<String, String>>>() {});
 
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = com.example.gymbackend.util.AppTime.now();
             for (Map<String, String> p : proposals) {
                 MarketingProposal proposal = new MarketingProposal();
                 proposal.setTitulo(p.getOrDefault("titulo", "Sin título"));

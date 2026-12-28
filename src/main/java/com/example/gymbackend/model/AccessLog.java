@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -24,6 +25,10 @@ public class AccessLog {
     @JoinColumn(name = "branch_id")
     private Branch branch;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "membership_id")
+    private Membership membership;
+
     @Column(name = "customer_name", length = 200)
     private String customerName;
 
@@ -31,10 +36,22 @@ public class AccessLog {
     private String documentId;
 
     @Column(name = "access_status", length = 30, nullable = false)
-    private String accessStatus; // ACTIVE, EXPIRING_SOON, EXPIRED, NO_MEMBERSHIP, NOT_FOUND
+    private String accessStatus; // ACTIVE, EXPIRING_SOON, EXPIRED, NO_ENTRIES, NO_MEMBERSHIP, NOT_FOUND
 
     @Column(name = "days_remaining")
     private Integer daysRemaining;
+
+    @Column(name = "entries_remaining")
+    private Integer entriesRemaining;
+
+    @Column(name = "max_entries")
+    private Integer maxEntries;
+
+    @Column(name = "entry_counted", columnDefinition = "boolean default true")
+    private Boolean entryCounted = true;
+
+    @Column(name = "access_date")
+    private LocalDate accessDate;
 
     @Column(name = "plan_name", length = 150)
     private String planName;

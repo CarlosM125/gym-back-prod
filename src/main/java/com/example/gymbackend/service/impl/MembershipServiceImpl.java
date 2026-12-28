@@ -4,8 +4,12 @@ import com.example.gymbackend.model.*;
 import com.example.gymbackend.payload.dto.MembershipDTO;
 import com.example.gymbackend.payload.dto.MembershipPlanDTO;
 import com.example.gymbackend.repository.*;
+import com.example.gymbackend.service.AuditLogService;
 import com.example.gymbackend.service.MembershipService;
+import com.example.gymbackend.util.AppTime;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +29,7 @@ public class MembershipServiceImpl implements MembershipService {
     private final BranchRepository branchRepository;
     private final MembershipPlanRepository planRepository;
     private final MembershipTransactionRepository transactionRepository;
+    private final AuditLogService auditLogService;
 
     @Override
     public List<MembershipPlanDTO> getAllPlans() {
@@ -37,7 +42,18 @@ public class MembershipServiceImpl implements MembershipService {
         plan.setName(dto.getName());
         plan.setDescription(dto.getDescription());
         plan.setPriceAmount(dto.getPriceAmount());
-        plan.setDurationMonths(dto.getDurationMonths());
+        String unit = "DAYS".equalsIgnoreCase(dto.getDurationUnit()) ? "DAYS" : "MONTHS";
+        plan.setDurationUnit(unit);
+        if ("DAYS".equals(unit)) {
+            int days = (dto.getDurationDays() != null && dto.getDurationDays() > 0) ? dto.getDurationDays() : 30;
+            plan.setDurationDays(days);
+            plan.setDurationMonths(Math.max(1, (int) Math.round(days / 30.0)));
+        } else {
+            int months = (dto.getDurationMonths() != null && dto.getDurationMonths() > 0) ? dto.getDurationMonths() : 1;
+            plan.setDurationMonths(months);
+            plan.setDurationDays(months * 30);
+        }
+        plan.setMaxEntries(dto.getMaxEntries() != null && dto.getMaxEntries() > 0 ? dto.getMaxEntries() : null);
         plan.setIsPromotion(dto.getIsPromotion());
         plan.setIsActive(dto.getIsActive() != null ? dto.getIsActive() : true);
         return mapPlanToDTO(planRepository.save(plan));
@@ -50,7 +66,24 @@ public class MembershipServiceImpl implements MembershipService {
         plan.setName(dto.getName());
         plan.setDescription(dto.getDescription());
         plan.setPriceAmount(dto.getPriceAmount());
-        plan.setDurationMonths(dto.getDurationMonths());
+        if (dto.getDurationUnit() != null) {
+            String unit = "DAYS".equalsIgnoreCase(dto.getDurationUnit()) ? "DAYS" : "MONTHS";
+            plan.setDurationUnit(unit);
+            if ("DAYS".equals(unit)) {
+                int days = (dto.getDurationDays() != null && dto.getDurationDays() > 0) ? dto.getDurationDays() : 30;
+                plan.setDurationDays(days);
+                plan.setDurationMonths(Math.max(1, (int) Math.round(days / 30.0)));
+            } else {
+                int months = (dto.getDurationMonths() != null && dto.getDurationMonths() > 0) ? dto.getDurationMonths() : 1;
+                plan.setDurationMonths(months);
+                plan.setDurationDays(months * 30);
+            }
+        } else if (dto.getDurationMonths() != null) {
+            plan.setDurationMonths(dto.getDurationMonths());
+        }
+        if (dto.getMaxEntries() != null) {
+            plan.setMaxEntries(dto.getMaxEntries() > 0 ? dto.getMaxEntries() : null);
+        }
         plan.setIsPromotion(dto.getIsPromotion());
         if (dto.getIsActive() != null) {
             plan.setIsActive(dto.getIsActive());
@@ -75,13 +108,37 @@ public class MembershipServiceImpl implements MembershipService {
             customer = new Customer();
             customer.setFullName(dto.getCustomerFullName() != null && !dto.getCustomerFullName().isEmpty() ? dto.getCustomerFullName() : "Cliente Anónimo");
             customer.setDocumentId(dto.getDocumentId() != null && !dto.getDocumentId().isEmpty() ? dto.getDocumentId() : null);
-            customer.setConsentGiven(dto.getConsentGiven() != null ? dto.getConsentGiven() : false);
+            boolean generalConsent = Boolean.TRUE.equals(dto.getConsentGiven());
+            customer.setConsentGiven(generalConsent);
+            if (generalConsent) {
+                customer.setConsentGivenAt(AppTime.now());
+                String ver = (dto.getPrivacyPolicyVersion() != null && !dto.getPrivacyPolicyVersion().isBlank())
+                        ? dto.getPrivacyPolicyVersion().trim()
+                        : CustomerServiceImpl.DEFAULT_PRIVACY_POLICY_VERSION;
+                customer.setPrivacyPolicyVersion(ver.length() <= 20 ? ver : ver.substring(0, 20));
+            }
+            customer.setBiometricConsentGiven(false);
             java.util.Random random = new java.util.Random();
             int pin;
             do {
                 pin = 1000 + random.nextInt(9000);
             } while (customerRepository.findByPinZkteco(pin).isPresent());
             customer.setPinZkteco(pin);
+            customer = customerRepository.save(customer);
+
+            Map<String, Object> auditData = new java.util.LinkedHashMap<>();
+            auditData.put("source", "POS");
+            auditData.put("consentGiven", customer.getConsentGiven());
+            auditData.put("biometricConsentGiven", false);
+            auditData.put("privacyPolicyVersion", customer.getPrivacyPolicyVersion());
+            auditLogService.record("customers", customer.getId(), "INSERT", null, auditData);
+        } else if (Boolean.TRUE.equals(dto.getConsentGiven()) && customer.getConsentGivenAt() == null) {
+            customer.setConsentGiven(true);
+            customer.setConsentGivenAt(AppTime.now());
+            String ver = (dto.getPrivacyPolicyVersion() != null && !dto.getPrivacyPolicyVersion().isBlank())
+                    ? dto.getPrivacyPolicyVersion().trim()
+                    : CustomerServiceImpl.DEFAULT_PRIVACY_POLICY_VERSION;
+            customer.setPrivacyPolicyVersion(ver.length() <= 20 ? ver : ver.substring(0, 20));
             customer = customerRepository.save(customer);
         }
 
@@ -95,22 +152,26 @@ public class MembershipServiceImpl implements MembershipService {
             plan = planRepository.findById(dto.getPlanId()).orElse(null);
         }
         
-        LocalDate txDate = dto.getStartDate() != null ? dto.getStartDate() : LocalDate.now();
-        int durationMonths = (plan != null && plan.getDurationMonths() != null) ? plan.getDurationMonths() : 1;
+        LocalDate today = AppTime.today();
+        LocalDate txDate = dto.getStartDate() != null ? dto.getStartDate() : today;
+        LocalDate endDate = calculateEndDate(txDate, plan);
         double finalAmount = dto.getAmountPaid() != null ? dto.getAmountPaid() : (plan != null ? plan.getPriceAmount() : 0.0);
+        String paymentMethod = (dto.getPaymentMethod() != null && !dto.getPaymentMethod().isBlank())
+                ? dto.getPaymentMethod().trim().toUpperCase()
+                : "EFECTIVO";
 
-        // Prevenir duplicados exactos (Idempotencia por doble clic)
+        // Prevenir duplicados exactos (Idempotencia por doble clic en el mismo día)
         if (customer.getId() != null) {
             final MembershipPlan finalPlan = plan;
             boolean duplicateExists = transactionRepository.findByCustomerId(customer.getId()).stream()
-                    .anyMatch(t -> 
-                        t.getTransactionDate().equals(txDate.atStartOfDay()) &&
+                    .anyMatch(t ->
+                        t.getTransactionDate() != null &&
+                        t.getTransactionDate().toLocalDate().equals(txDate) &&
                         (t.getPlan() != null && finalPlan != null && t.getPlan().getId().equals(finalPlan.getId())) &&
                         Math.abs(t.getAmountPaid() - finalAmount) < 0.01
                     );
-                    
+
             if (duplicateExists) {
-                // Ya existe, devolver la membresía activa actual sin hacer nada
                 Membership active = membershipRepository.findByCustomerId(customer.getId()).stream()
                         .filter(m -> "ACTIVE".equals(m.getStatus()))
                         .findFirst().orElse(null);
@@ -130,18 +191,23 @@ public class MembershipServiceImpl implements MembershipService {
         Membership newMembership = new Membership();
         newMembership.setCustomer(customer);
         newMembership.setBranch(branch);
+        newMembership.setPlan(plan);
         newMembership.setStartDate(txDate);
-        newMembership.setEndDate(txDate.plusMonths(durationMonths));
+        newMembership.setEndDate(endDate);
+        newMembership.setMaxEntries(plan != null ? plan.getMaxEntries() : null);
+        newMembership.setEntriesUsed(0);
         newMembership.setStatus("ACTIVE");
         Membership saved = membershipRepository.save(newMembership);
 
-        // Immutable financial transaction record
+        // Immutable financial transaction record (use real Ecuador time when date is today)
         MembershipTransaction tx = new MembershipTransaction();
         tx.setCustomer(customer);
         tx.setBranch(branch);
         tx.setPlan(plan);
         tx.setAmountPaid(finalAmount);
-        tx.setTransactionDate(txDate.atStartOfDay());
+        tx.setPaymentMethod(paymentMethod);
+        tx.setRecordedBy(resolveCurrentUsername());
+        tx.setTransactionDate(txDate.equals(today) ? AppTime.now() : txDate.atTime(12, 0));
         transactionRepository.save(tx);
 
         return mapToDTO(saved);
@@ -150,31 +216,28 @@ public class MembershipServiceImpl implements MembershipService {
     @Override
     @Transactional
     public MembershipDTO updateActiveMembershipStartDate(Long customerId, LocalDate newStartDate) {
-        // Find the active membership for this customer
         Membership activeMembership = membershipRepository.findByCustomerId(customerId).stream()
                 .filter(m -> "ACTIVE".equals(m.getStatus()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("No active membership found for customer"));
 
-        // Find the plan from the transaction to know durationMonths
-        // Since Membership entity doesn't store duration directly, we check the latest transaction
-        MembershipTransaction tx = transactionRepository.findByCustomerId(customerId).stream()
-                .max((t1, t2) -> t1.getTransactionDate().compareTo(t2.getTransactionDate()))
-                .orElse(null);
-
-        int durationMonths = (tx != null && tx.getPlan() != null && tx.getPlan().getDurationMonths() != null) 
-                             ? tx.getPlan().getDurationMonths() 
-                             : 1;
+        MembershipPlan plan = activeMembership.getPlan();
+        if (plan == null) {
+            MembershipTransaction tx = transactionRepository.findByCustomerId(customerId).stream()
+                    .max((t1, t2) -> t1.getTransactionDate().compareTo(t2.getTransactionDate()))
+                    .orElse(null);
+            if (tx != null) plan = tx.getPlan();
+        }
 
         activeMembership.setStartDate(newStartDate);
-        activeMembership.setEndDate(newStartDate.plusMonths(durationMonths));
+        activeMembership.setEndDate(calculateEndDate(newStartDate, plan));
 
         return mapToDTO(membershipRepository.save(activeMembership));
     }
 
     @Override
     public List<MembershipDTO> getExpiringToday() {
-        return membershipRepository.findMembershipsExpiringToday(LocalDate.now())
+        return membershipRepository.findMembershipsExpiringToday(AppTime.today())
                 .stream().map(this::mapToDTO).collect(Collectors.toList());
     }
 
@@ -204,7 +267,7 @@ public class MembershipServiceImpl implements MembershipService {
             Long planId,
             String status) {
         
-        LocalDate today = LocalDate.now();
+        LocalDate today = AppTime.today();
         
         // Filtrado de clientes activos usando query nativa u optimizada
         long activeCustomers = membershipRepository.countActiveCustomers(
@@ -346,7 +409,7 @@ public class MembershipServiceImpl implements MembershipService {
             com.example.gymbackend.payload.dto.MembershipAnalysisDTO dto = analysisMap.computeIfAbsent(pName, 
                     k -> new com.example.gymbackend.payload.dto.MembershipAnalysisDTO(k, 0, 0, 0));
 
-            if ("ACTIVE".equalsIgnoreCase(m.getStatus()) && m.getEndDate() != null && !m.getEndDate().isBefore(today)) {
+            if ("ACTIVE".equalsIgnoreCase(m.getStatus()) && m.getEndDate() != null && m.getEndDate().isAfter(today)) {
                 dto.setActiveCount(dto.getActiveCount() + 1);
             } else if ("CANCELLED".equalsIgnoreCase(m.getStatus())) {
                 dto.setCancelledCount(dto.getCancelledCount() + 1);
@@ -430,13 +493,76 @@ public class MembershipServiceImpl implements MembershipService {
         return (month >= 1 && month <= 12) ? months[month - 1] : "Unknown";
     }
 
+    private LocalDate calculateEndDate(LocalDate startDate, MembershipPlan plan) {
+        if (plan == null) {
+            return startDate.plusMonths(1);
+        }
+        String unit = resolveEffectiveDurationUnit(plan);
+        if ("DAYS".equals(unit)) {
+            int days = (plan.getDurationDays() != null && plan.getDurationDays() > 0) ? plan.getDurationDays() : 30;
+            return startDate.plusDays(days);
+        }
+        int months = resolveEffectiveDurationMonths(plan);
+        return startDate.plusMonths(months);
+    }
+
+    private String resolveEffectiveDurationUnit(MembershipPlan plan) {
+        if ("DAYS".equalsIgnoreCase(plan.getDurationUnit())) {
+            return "DAYS";
+        }
+        if ("MONTHS".equalsIgnoreCase(plan.getDurationUnit())) {
+            return "MONTHS";
+        }
+        // Legacy rows (duration_unit NULL): infer cleanly from duration_months / duration_days
+        if (plan.getDurationMonths() != null && plan.getDurationMonths() > 0) {
+            return "MONTHS";
+        }
+        if (plan.getDurationDays() != null && plan.getDurationDays() > 0 && plan.getDurationDays() % 30 != 0) {
+            return "DAYS";
+        }
+        return "MONTHS";
+    }
+
+    private int resolveEffectiveDurationMonths(MembershipPlan plan) {
+        if (plan.getDurationMonths() != null && plan.getDurationMonths() > 0) {
+            return plan.getDurationMonths();
+        }
+        if (plan.getDurationDays() != null && plan.getDurationDays() > 0) {
+            return Math.max(1, (int) Math.round(plan.getDurationDays() / 30.0));
+        }
+        return 1;
+    }
+
+    private String resolveCurrentUsername() {
+        try {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getName())) {
+                return auth.getName();
+            }
+        } catch (Exception ignored) {}
+        return "sistema";
+    }
+
     private MembershipDTO mapToDTO(Membership m) {
+        Integer maxEntries = m.getMaxEntries();
+        Integer entriesUsed = m.getEntriesUsed() != null ? m.getEntriesUsed() : 0;
+        Integer entriesRemaining = maxEntries != null ? Math.max(0, maxEntries - entriesUsed) : null;
+        String planName = null;
+        try {
+            if (m.getPlan() != null) planName = m.getPlan().getName();
+        } catch (Exception ignored) {}
+
         return MembershipDTO.builder()
                 .id(m.getId())
                 .customerId(m.getCustomer() != null ? m.getCustomer().getId() : null)
                 .branchId(m.getBranch() != null ? m.getBranch().getId() : null)
+                .planId(m.getPlan() != null ? m.getPlan().getId() : null)
+                .planName(planName)
                 .startDate(m.getStartDate())
                 .endDate(m.getEndDate())
+                .maxEntries(maxEntries)
+                .entriesUsed(entriesUsed)
+                .entriesRemaining(entriesRemaining)
                 .status(m.getStatus())
                 .customerFullName(m.getCustomer() != null ? m.getCustomer().getFullName() : null)
                 .documentId(m.getCustomer() != null ? m.getCustomer().getDocumentId() : null)
@@ -445,12 +571,20 @@ public class MembershipServiceImpl implements MembershipService {
     }
 
     private MembershipPlanDTO mapPlanToDTO(MembershipPlan plan) {
+        String unit = resolveEffectiveDurationUnit(plan);
+        Integer effectiveDays = (plan.getDurationDays() != null && plan.getDurationDays() > 0)
+                ? plan.getDurationDays()
+                : resolveEffectiveDurationMonths(plan) * 30;
+        Integer effectiveMonths = resolveEffectiveDurationMonths(plan);
         return MembershipPlanDTO.builder()
                 .id(plan.getId())
                 .name(plan.getName())
                 .description(plan.getDescription())
                 .priceAmount(plan.getPriceAmount())
-                .durationMonths(plan.getDurationMonths())
+                .durationMonths(effectiveMonths)
+                .durationDays(effectiveDays)
+                .durationUnit(unit)
+                .maxEntries(plan.getMaxEntries())
                 .isPromotion(plan.getIsPromotion())
                 .isActive(plan.getIsActive() != null ? plan.getIsActive() : true)
                 .build();
@@ -465,6 +599,8 @@ public class MembershipServiceImpl implements MembershipService {
                         .transactionDate(t.getTransactionDate())
                         .planName(t.getPlan() != null ? t.getPlan().getName() : "N/A")
                         .amountPaid(t.getAmountPaid())
+                        .paymentMethod(t.getPaymentMethod() != null ? t.getPaymentMethod() : "EFECTIVO")
+                        .recordedBy(t.getRecordedBy())
                         .branchName(t.getBranch() != null ? t.getBranch().getName() : "N/A")
                         .build())
                 .collect(Collectors.toList());

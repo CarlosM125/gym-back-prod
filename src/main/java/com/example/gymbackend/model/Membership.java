@@ -24,11 +24,21 @@ public class Membership extends BaseEntity {
     @JoinColumn(name = "branch_id")
     private Branch branch;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_id")
+    private MembershipPlan plan;
+
     @Column(name = "start_date")
     private LocalDate startDate;
 
     @Column(name = "end_date")
     private LocalDate endDate;
+
+    @Column(name = "max_entries")
+    private Integer maxEntries; // null = unlimited
+
+    @Column(name = "entries_used", columnDefinition = "integer default 0")
+    private Integer entriesUsed = 0;
 
     @Column(length = 20)
     private String status; // ACTIVE, EXPIRED, CANCELLED
