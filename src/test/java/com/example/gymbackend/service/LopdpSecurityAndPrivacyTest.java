@@ -1,8 +1,10 @@
 package com.example.gymbackend.service;
 
 import com.example.gymbackend.config.AuditConfig;
+import com.example.gymbackend.controller.MembershipController;
 import com.example.gymbackend.exception.GlobalExceptionHandler;
 import com.example.gymbackend.exception.ResourceNotFoundException;
+import com.example.gymbackend.service.MembershipService;
 import com.example.gymbackend.model.SystemAuditLog;
 import com.example.gymbackend.payload.response.ApiResponse;
 import com.example.gymbackend.repository.SystemAuditLogRepository;
@@ -146,5 +148,21 @@ class LopdpSecurityAndPrivacyTest {
 
         ResponseEntity<ApiResponse<Object>> res404 = handler.handleResourceNotFoundException(new ResourceNotFoundException("not found"));
         assertEquals(HttpStatus.NOT_FOUND, res404.getStatusCode());
+
+        ResponseEntity<ApiResponse<Object>> res400Date = handler.handleBadRequestExceptions(
+                new java.time.format.DateTimeParseException("Text '' could not be parsed at index 0", "", 0), null);
+        assertEquals(HttpStatus.BAD_REQUEST, res400Date.getStatusCode());
+    }
+
+    @Test
+    void membershipController_blankOrInvalidStartDate_throwsIllegalArgumentForClean400() {
+        MembershipService membershipService = mock(MembershipService.class);
+        MembershipController controller = new MembershipController(membershipService);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> controller.updateActiveMembershipStartDate(1L, Map.of("startDate", "")));
+        assertThrows(IllegalArgumentException.class,
+                () -> controller.updateActiveMembershipStartDate(1L, Map.of("startDate", "not-a-date")));
+        verifyNoInteractions(membershipService);
     }
 }

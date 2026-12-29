@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 
@@ -31,7 +32,16 @@ public class MembershipController {
     public ResponseEntity<ApiResponse<MembershipDTO>> updateActiveMembershipStartDate(
             @PathVariable Long id,
             @RequestBody Map<String, String> payload) {
-        LocalDate newStartDate = LocalDate.parse(payload.get("startDate"));
+        String rawStartDate = payload != null ? payload.get("startDate") : null;
+        if (rawStartDate == null || rawStartDate.isBlank()) {
+            throw new IllegalArgumentException("La fecha de inicio de la membresía es obligatoria (formato YYYY-MM-DD).");
+        }
+        final LocalDate newStartDate;
+        try {
+            newStartDate = LocalDate.parse(rawStartDate.trim());
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("Formato de fecha de inicio inválido. Usa el formato YYYY-MM-DD.");
+        }
         return ResponseEntity.ok(ApiResponse.success(
                 membershipService.updateActiveMembershipStartDate(id, newStartDate), 
                 "Membership start date updated"

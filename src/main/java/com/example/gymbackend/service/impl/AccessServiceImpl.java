@@ -85,10 +85,7 @@ public class AccessServiceImpl implements AccessService {
                 if (daysRemaining == 0) {
                     message = "¡Tu membresía vence hoy! — Debes renovar hoy para entrenar";
                 } else {
-                    long absDays = Math.abs(daysRemaining);
-                    message = absDays == 1
-                            ? "Membresía vencida — Venció ayer"
-                            : "Membresía vencida hace " + absDays + " días";
+                    message = "Membresía vencida — Renueva en recepción para entrenar";
                 }
             } else if (maxEntries != null && currentUsed >= maxEntries && !alreadyEnteredToday) {
                 accessStatus = "NO_ENTRIES";
@@ -120,11 +117,10 @@ public class AccessServiceImpl implements AccessService {
                     } else if (daysRemaining == 1) {
                         message = "¡Hoy es tu último día de entrenamiento! — Tu pago vence mañana";
                     } else if (lowEntries) {
-                        message = String.format("¡Cerca de caducar! Tu pago es en %d días y te %s",
-                                daysRemaining,
+                        message = String.format("¡Cerca de caducar! Tu membresía está próxima a vencer y te %s",
                                 entriesRemaining == 1 ? "queda 1 ingreso más" : "quedan " + entriesRemaining + " ingresos");
                     } else {
-                        message = "¡Cerca de caducar! Tu membresía vence en " + daysRemaining + " días";
+                        message = "¡Cerca de caducar! Tu membresía está próxima a vencer";
                     }
                 } else {
                     accessStatus = "ACTIVE";
