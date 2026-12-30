@@ -11,6 +11,7 @@ import com.example.gymbackend.repository.*;
 import com.example.gymbackend.service.CashRegisterService;
 import com.example.gymbackend.service.ResendEmailService;
 import com.example.gymbackend.util.AppTime;
+import com.example.gymbackend.util.DailyPassUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +62,10 @@ public class CashRegisterServiceImpl implements CashRegisterService {
                 startDt, endExclusiveDt.minusNanos(1), branchId, null);
 
         double membershipTotal = 0;
+        double dailyPassTotal = 0;
+        int dailyPassCount = 0;
+        int activeDailyPassSalesCount = 0;
+        int cancelledDailyPassSalesCount = 0;
         double productTotal = 0;
         int productUnits = 0;
         int activeProductSalesCount = 0;
@@ -107,10 +112,13 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         }
 
         Map<String, Map<String, Object>> breakdownMap = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> dailyPassBreakdownMap = new LinkedHashMap<>();
         List<Map<String, Object>> productSaleItems = new ArrayList<>();
+        List<Map<String, Object>> dailyPassSaleItems = new ArrayList<>();
 
         for (ProductSale s : productSales) {
             boolean isCancelled = Boolean.TRUE.equals(s.getCancelled());
+            boolean isDailyPass = DailyPassUtil.isDailyPassSale(s);
             double total = s.getTotalAmount() != null ? s.getTotalAmount() : 0.0;
             int qty = s.getQuantity() != null ? s.getQuantity() : 0;
             String method = (s.getPaymentMethod() != null && !s.getPaymentMethod().isBlank())
@@ -118,10 +126,6 @@ public class CashRegisterServiceImpl implements CashRegisterService {
                     : "EFECTIVO";
 
             if (!isCancelled) {
-                productTotal += total;
-                productUnits += qty;
-                activeProductSalesCount++;
-
                 switch (method) {
                     case "EFECTIVO" -> cashTotal += total;
                     case "TRANSFERENCIA" -> transferTotal += total;
@@ -129,17 +133,41 @@ public class CashRegisterServiceImpl implements CashRegisterService {
                     default -> otherTotal += total;
                 }
 
-                String key = s.getProductName();
-                Map<String, Object> b = breakdownMap.computeIfAbsent(key, k -> {
-                    Map<String, Object> m = new HashMap<>();
-                    m.put("productName", s.getProductName());
-                    m.put("category", s.getCategory() != null ? s.getCategory() : "Otros");
-                    m.put("unitsSold", 0);
-                    m.put("totalAmount", 0.0);
-                    return m;
-                });
-                b.put("unitsSold", ((Integer) b.get("unitsSold")) + qty);
-                b.put("totalAmount", round2(((Double) b.get("totalAmount")) + total));
+                if (isDailyPass) {
+                    dailyPassTotal += total;
+                    dailyPassCount += qty;
+                    activeDailyPassSalesCount++;
+
+                    String key = s.getProductName();
+                    Map<String, Object> b = dailyPassBreakdownMap.computeIfAbsent(key, k -> {
+                        Map<String, Object> m = new HashMap<>();
+                        m.put("productName", s.getProductName());
+                        m.put("category", s.getCategory() != null ? s.getCategory() : DailyPassUtil.CATEGORY_DAILY_PASS);
+                        m.put("unitsSold", 0);
+                        m.put("totalAmount", 0.0);
+                        return m;
+                    });
+                    b.put("unitsSold", ((Integer) b.get("unitsSold")) + qty);
+                    b.put("totalAmount", round2(((Double) b.get("totalAmount")) + total));
+                } else {
+                    productTotal += total;
+                    productUnits += qty;
+                    activeProductSalesCount++;
+
+                    String key = s.getProductName();
+                    Map<String, Object> b = breakdownMap.computeIfAbsent(key, k -> {
+                        Map<String, Object> m = new HashMap<>();
+                        m.put("productName", s.getProductName());
+                        m.put("category", s.getCategory() != null ? s.getCategory() : "Otros");
+                        m.put("unitsSold", 0);
+                        m.put("totalAmount", 0.0);
+                        return m;
+                    });
+                    b.put("unitsSold", ((Integer) b.get("unitsSold")) + qty);
+                    b.put("totalAmount", round2(((Double) b.get("totalAmount")) + total));
+                }
+            } else if (isDailyPass) {
+                cancelledDailyPassSalesCount++;
             } else {
                 cancelledProductSalesCount++;
             }
@@ -149,6 +177,7 @@ public class CashRegisterServiceImpl implements CashRegisterService {
             row.put("dateTime", s.getSaleDateTime());
             row.put("productName", s.getProductName());
             row.put("category", s.getCategory());
+            row.put("isDailyPass", isDailyPass);
             row.put("quantity", qty);
             row.put("unitPrice", round2(s.getUnitPrice() != null ? s.getUnitPrice() : 0.0));
             row.put("totalAmount", round2(total));
@@ -158,10 +187,17 @@ public class CashRegisterServiceImpl implements CashRegisterService {
             row.put("soldBy", s.getSoldBy());
             row.put("notes", s.getNotes());
             row.put("cancelled", isCancelled);
-            productSaleItems.add(row);
+            if (isDailyPass) {
+                dailyPassSaleItems.add(row);
+            } else {
+                productSaleItems.add(row);
+            }
         }
 
         List<Map<String, Object>> productBreakdown = breakdownMap.values().stream()
+                .sorted((a, b) -> Double.compare((Double) b.get("totalAmount"), (Double) a.get("totalAmount")))
+                .collect(Collectors.toList());
+        List<Map<String, Object>> dailyPassBreakdown = dailyPassBreakdownMap.values().stream()
                 .sorted((a, b) -> Double.compare((Double) b.get("totalAmount"), (Double) a.get("totalAmount")))
                 .collect(Collectors.toList());
 
@@ -334,7 +370,7 @@ public class CashRegisterServiceImpl implements CashRegisterService {
             }
         }
 
-        double grandTotal = round2(membershipTotal + productTotal);
+        double grandTotal = round2(membershipTotal + dailyPassTotal + productTotal);
         double netOperatingTotal = round2(grandTotal - expenseTotal);
         double netTotal = round2(grandTotal + ownerCapitalTotal - expenseTotal - ownerDrawsTotal);
         double netCashInDrawer = round2(cashTotal + ownerCapitalCash - expenseCashTotal - ownerDrawsCash);
@@ -344,6 +380,10 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         Map<String, Object> totals = new HashMap<>();
         totals.put("membershipTotal", round2(membershipTotal));
         totals.put("membershipCount", membershipTxs.size());
+        totals.put("dailyPassTotal", round2(dailyPassTotal));
+        totals.put("dailyPassCount", dailyPassCount);
+        totals.put("dailyPassSalesCount", activeDailyPassSalesCount);
+        totals.put("cancelledDailyPassSalesCount", cancelledDailyPassSalesCount);
         totals.put("productTotal", round2(productTotal));
         totals.put("productUnits", productUnits);
         totals.put("productSalesCount", activeProductSalesCount);
@@ -379,14 +419,17 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         totals.put("consumptionCount", consumptionCount);
         totals.put("attendanceCount", countedAttendance);
         totals.put("uniqueCustomersAttended", uniqueAttendance);
+        totals.put("totalVisitorsCount", countedAttendance + dailyPassCount);
 
         Map<String, Object> response = new HashMap<>();
         response.put("fromDate", start);
         response.put("toDate", end);
         response.put("branchId", branchId);
         response.put("totals", totals);
+        response.put("dailyPassBreakdown", dailyPassBreakdown);
         response.put("productBreakdown", productBreakdown);
         response.put("membershipItems", membershipItems);
+        response.put("dailyPassSaleItems", dailyPassSaleItems);
         response.put("productSaleItems", productSaleItems);
         response.put("expenseBreakdown", expenseBreakdown);
         response.put("expenseItems", expenseItems);
@@ -461,6 +504,8 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         record.setTransferTotal(((Number) totals.get("transferTotal")).doubleValue());
         record.setCardTotal(((Number) totals.get("cardTotal")).doubleValue());
         record.setMembershipTotal(((Number) totals.get("membershipTotal")).doubleValue());
+        record.setDailyPassTotal(((Number) totals.getOrDefault("dailyPassTotal", 0.0)).doubleValue());
+        record.setDailyPassCount(((Number) totals.getOrDefault("dailyPassCount", 0)).intValue());
         record.setProductTotal(((Number) totals.get("productTotal")).doubleValue());
         record.setExpenseTotal(expenseTotal);
         record.setNetTotal(netTotal);
@@ -507,6 +552,8 @@ public class CashRegisterServiceImpl implements CashRegisterService {
             m.put("transferTotal", r.getTransferTotal());
             m.put("cardTotal", r.getCardTotal());
             m.put("membershipTotal", r.getMembershipTotal());
+            m.put("dailyPassTotal", r.getDailyPassTotal() != null ? r.getDailyPassTotal() : 0.0);
+            m.put("dailyPassCount", r.getDailyPassCount() != null ? r.getDailyPassCount() : 0);
             m.put("productTotal", r.getProductTotal());
             m.put("expenseTotal", r.getExpenseTotal() != null ? r.getExpenseTotal() : 0.0);
             m.put("netTotal", r.getNetTotal() != null ? r.getNetTotal() : r.getGrandTotal());
@@ -526,7 +573,9 @@ public class CashRegisterServiceImpl implements CashRegisterService {
     private String buildHtmlEmail(LocalDate date, String branchLabel, Map<String, Object> summary) {
         Map<String, Object> totals = (Map<String, Object>) summary.get("totals");
         List<Map<String, Object>> breakdown = (List<Map<String, Object>>) summary.get("productBreakdown");
+        List<Map<String, Object>> dailyPassBreakdown = (List<Map<String, Object>>) summary.getOrDefault("dailyPassBreakdown", Collections.emptyList());
         List<Map<String, Object>> memberships = (List<Map<String, Object>>) summary.get("membershipItems");
+        List<Map<String, Object>> dailyPassSales = (List<Map<String, Object>>) summary.getOrDefault("dailyPassSaleItems", Collections.emptyList());
         List<Map<String, Object>> productSales = (List<Map<String, Object>>) summary.get("productSaleItems");
         List<Map<String, Object>> expenseItems = (List<Map<String, Object>>) summary.getOrDefault("expenseItems", Collections.emptyList());
         List<Map<String, Object>> consumptionItems = (List<Map<String, Object>>) summary.getOrDefault("consumptionItems", Collections.emptyList());
@@ -557,6 +606,7 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         sb.append("<div style=\"font-size:32px;font-weight:bold;margin-top:4px;\">").append(fmtMoney(totals.get("netTotal"))).append("</div>");
         sb.append("<div style=\"font-size:13px;color:#e4e4e7;margin-top:6px;\">Ingresos Brutos: <strong style=\"color:#86efac;\">")
                 .append(fmtMoney(totals.get("grandTotal"))).append("</strong> (Membresías: ").append(fmtMoney(totals.get("membershipTotal")))
+                .append(" + Pases Diarios: ").append(fmtMoney(totals.getOrDefault("dailyPassTotal", 0.0)))
                 .append(" + Productos: ").append(fmtMoney(totals.get("productTotal"))).append(") &nbsp;|&nbsp; Egresos Negocio (")
                 .append(totals.get("expenseCount")).append("): <strong style=\"color:#fca5a5;\">-").append(fmtMoney(totals.get("expenseTotal"))).append("</strong></div>");
         double drawsEmail = totals.get("ownerDrawsTotal") instanceof Number ? ((Number) totals.get("ownerDrawsTotal")).doubleValue() : 0.0;
@@ -579,7 +629,9 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         sb.append("<td width=\"8\"></td>");
         sb.append(kpiCell("Tarjeta (Neto)", fmtMoney(totals.get("netCardTotal")), "#7c3aed", "#f5f3ff"));
         sb.append("<td width=\"8\"></td>");
-        sb.append(kpiCell("Asistencias Hoy", totals.get("attendanceCount") + " (" + totals.get("uniqueCustomersAttended") + " cli.)", "#d62020", "#fef2f2"));
+        int dpCountEmail = ((Number) totals.getOrDefault("dailyPassCount", 0)).intValue();
+        String attendanceLabel = totals.get("attendanceCount") + " socios" + (dpCountEmail > 0 ? " + " + dpCountEmail + " diarios" : "");
+        sb.append(kpiCell("Asistencias Hoy", attendanceLabel, "#d62020", "#fef2f2"));
         sb.append("</tr></table>");
 
         // Product Breakdown
@@ -619,6 +671,44 @@ public class CashRegisterServiceImpl implements CashRegisterService {
                 sb.append("</span></td>")
                         .append("<td>").append(escapeHtml(String.valueOf(m.get("paymentMethod")))).append("</td>")
                         .append("<td style=\"text-align:right;font-weight:bold;color:#16a34a;\">").append(fmtMoney(m.get("amountPaid"))).append("</td>")
+                        .append("</tr>");
+            }
+            sb.append("</table>");
+        }
+
+        // Daily Passes Detail
+        sb.append("<h3 style=\"margin:0 0 8px 0;font-size:15px;border-bottom:1px solid #e4e4e7;padding-bottom:6px;color:#0369a1;\">Pases Diarios (")
+                .append(totals.getOrDefault("dailyPassCount", 0)).append(" pases • ")
+                .append(fmtMoney(totals.getOrDefault("dailyPassTotal", 0.0))).append(")</h3>");
+        if (dailyPassSales.isEmpty()) {
+            sb.append("<p style=\"font-size:13px;color:#71717a;margin:6px 0 18px 0;\">No hubo pases diarios registrados en esta fecha.</p>");
+        } else {
+            if (!dailyPassBreakdown.isEmpty()) {
+                sb.append("<div style=\"font-size:12px;color:#334155;margin-bottom:8px;\">");
+                for (int i = 0; i < dailyPassBreakdown.size(); i++) {
+                    Map<String, Object> b = dailyPassBreakdown.get(i);
+                    if (i > 0) sb.append(" &nbsp;|&nbsp; ");
+                    sb.append("<strong>").append(escapeHtml(String.valueOf(b.get("productName")))).append(":</strong> ")
+                            .append(b.get("unitsSold")).append(" (").append(fmtMoney(b.get("totalAmount"))).append(")");
+                }
+                sb.append("</div>");
+            }
+            sb.append("<table width=\"100%\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;margin-bottom:20px;\">");
+            sb.append("<tr style=\"background:#f0f9ff;text-align:left;\"><th>Hora</th><th>Pase</th><th>Pago</th><th style=\"text-align:right;\">Total</th></tr>");
+            for (Map<String, Object> s : dailyPassSales) {
+                LocalDateTime dt = (LocalDateTime) s.get("dateTime");
+                String timeStr = dt != null ? dt.format(TIME_FMT) : "—";
+                boolean cancelled = Boolean.TRUE.equals(s.get("cancelled"));
+                String style = cancelled ? "color:#a1a1aa;text-decoration:line-through;" : "";
+                sb.append("<tr style=\"border-bottom:1px solid #f4f4f5;").append(style).append("\">")
+                        .append("<td style=\"white-space:nowrap;\">").append(timeStr).append("</td>")
+                        .append("<td>").append(s.get("quantity")).append(" × ").append(escapeHtml(String.valueOf(s.get("productName"))));
+                if (s.get("notes") != null && !String.valueOf(s.get("notes")).isBlank()) {
+                    sb.append("<br/><span style=\"font-size:11px;color:#71717a;\">").append(escapeHtml(String.valueOf(s.get("notes")))).append("</span>");
+                }
+                sb.append("</td>")
+                        .append("<td>").append(cancelled ? "ANULADA" : escapeHtml(String.valueOf(s.get("paymentMethod")))).append("</td>")
+                        .append("<td style=\"text-align:right;font-weight:bold;color:").append(cancelled ? "#71717a" : "#0284c7").append(";\">").append(fmtMoney(s.get("totalAmount"))).append("</td>")
                         .append("</tr>");
             }
             sb.append("</table>");

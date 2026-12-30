@@ -54,6 +54,12 @@ public class CashCloseReport {
     @Column(name = "membership_total")
     private Double membershipTotal;
 
+    @Column(name = "daily_pass_total")
+    private Double dailyPassTotal;
+
+    @Column(name = "daily_pass_count")
+    private Integer dailyPassCount;
+
     @Column(name = "product_total")
     private Double productTotal;
 

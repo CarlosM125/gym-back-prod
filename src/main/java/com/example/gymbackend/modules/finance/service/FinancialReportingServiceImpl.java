@@ -17,6 +17,7 @@ import com.example.gymbackend.modules.purchases.repository.PurchaseRepository;
 import com.example.gymbackend.repository.MembershipTransactionRepository;
 import com.example.gymbackend.repository.ProductSaleRepository;
 import com.example.gymbackend.util.AppTime;
+import com.example.gymbackend.util.DailyPassUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,6 +81,8 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
         Map<String, Object> pnl = new LinkedHashMap<>();
         pnl.put("membershipRevenue", current.membershipRevenue.doubleValue());
         pnl.put("membershipCount", current.membershipCount);
+        pnl.put("dailyPassRevenue", current.dailyPassRevenue.doubleValue());
+        pnl.put("dailyPassCount", current.dailyPassCount);
         pnl.put("productRevenue", current.productRevenue.doubleValue());
         pnl.put("productUnits", current.productUnits);
         pnl.put("totalOperatingRevenue", current.totalOperatingRevenue.doubleValue());
@@ -152,19 +155,25 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
             }
         }
 
-        // 2. Ventas de productos + COGS
+        // 2. Pases Diarios + Ventas de productos + COGS
         for (ProductSale s : productSales) {
             if (Boolean.TRUE.equals(s.getCancelled())) continue;
             BigDecimal amt = bd(s.getTotalAmount());
             int qty = s.getQuantity() != null ? s.getQuantity() : 0;
-            BigDecimal unitCost = (s.getProduct() != null && s.getProduct().getCost() != null)
+            boolean isDailyPass = DailyPassUtil.isDailyPassSale(s);
+            BigDecimal unitCost = (!isDailyPass && s.getProduct() != null && s.getProduct().getCost() != null)
                     ? bd(s.getProduct().getCost())
                     : BD_ZERO;
             BigDecimal cogs = round2(unitCost.multiply(BigDecimal.valueOf(qty)));
 
-            t.productRevenue = t.productRevenue.add(amt);
-            t.productUnits += qty;
-            t.productCogs = t.productCogs.add(cogs);
+            if (isDailyPass) {
+                t.dailyPassRevenue = t.dailyPassRevenue.add(amt);
+                t.dailyPassCount += qty;
+            } else {
+                t.productRevenue = t.productRevenue.add(amt);
+                t.productUnits += qty;
+                t.productCogs = t.productCogs.add(cogs);
+            }
 
             if (includeDetails) {
                 BranchAgg b = branchMap.computeIfAbsent(branchLabel(s.getBranch() != null ? s.getBranch().getName() : null), BranchAgg::new);
@@ -277,8 +286,9 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
 
         // Totales finales exactos en BigDecimal
         t.membershipRevenue = round2(t.membershipRevenue);
+        t.dailyPassRevenue = round2(t.dailyPassRevenue);
         t.productRevenue = round2(t.productRevenue);
-        t.totalOperatingRevenue = round2(t.membershipRevenue.add(t.productRevenue));
+        t.totalOperatingRevenue = round2(t.membershipRevenue.add(t.dailyPassRevenue).add(t.productRevenue));
         t.productCogs = round2(t.productCogs);
         t.internalConsumptionsCost = round2(t.internalConsumptionsCost);
         t.totalDirectCost = round2(t.productCogs.add(t.internalConsumptionsCost));
@@ -379,8 +389,9 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
         List<ProductSale> sales = productSaleRepository.findByDateRangeAndBranch(start, end, branchId);
         for (ProductSale s : sales) {
             if (Boolean.TRUE.equals(s.getCancelled())) continue;
+            boolean isDailyPass = DailyPassUtil.isDailyPassSale(s);
             sb.append(csvRow(
-                    "PRODUCTO", s.getSaleDate(),
+                    isDailyPass ? "PASE_DIARIO" : "PRODUCTO", s.getSaleDate(),
                     s.getBranch() != null ? s.getBranch().getName() : "General",
                     s.getCustomer() != null ? s.getCustomer().getFullName() : "Consumidor Final",
                     s.getCustomer() != null ? s.getCustomer().getDocumentId() : "9999999999999",
@@ -460,6 +471,7 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
         PeriodTotals t = computePeriodTotals(start, end, branchId, true);
         sb.append("Seccion,Concepto,ValorUSD,NotaContable\n");
         sb.append(csvRow("1_INGRESOS", "Ingresos por Membresias", t.membershipRevenue, t.membershipCount + " cobros"));
+        sb.append(csvRow("1_INGRESOS", "Ingresos por Pases Diarios", t.dailyPassRevenue, t.dailyPassCount + " pases"));
         sb.append(csvRow("1_INGRESOS", "Ventas de Productos", t.productRevenue, t.productUnits + " unidades"));
         sb.append(csvRow("1_INGRESOS", "TOTAL INGRESOS OPERATIVOS", t.totalOperatingRevenue, "Excluye aportes de capital"));
         sb.append(csvRow("2_COSTOS", "Costo de Productos Vendidos (COGS)", t.productCogs.negate(), "Costo promedio ponderado"));
@@ -544,6 +556,8 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
     private static class PeriodTotals {
         BigDecimal membershipRevenue = BD_ZERO;
         int membershipCount = 0;
+        BigDecimal dailyPassRevenue = BD_ZERO;
+        int dailyPassCount = 0;
         BigDecimal productRevenue = BD_ZERO;
         int productUnits = 0;
         BigDecimal totalOperatingRevenue = BD_ZERO;

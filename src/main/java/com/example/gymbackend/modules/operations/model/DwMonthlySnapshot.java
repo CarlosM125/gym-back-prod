@@ -41,6 +41,12 @@ public class DwMonthlySnapshot extends BaseEntity {
     @Column(name = "membership_count", nullable = false)
     private Integer membershipCount = 0;
 
+    @Column(name = "daily_pass_revenue", precision = 12, scale = 2)
+    private BigDecimal dailyPassRevenue = BigDecimal.ZERO;
+
+    @Column(name = "daily_pass_count")
+    private Integer dailyPassCount = 0;
+
     @Column(name = "product_revenue", nullable = false, precision = 12, scale = 2)
     private BigDecimal productRevenue = BigDecimal.ZERO;
 

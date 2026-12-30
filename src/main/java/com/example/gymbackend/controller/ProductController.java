@@ -13,6 +13,7 @@ import com.example.gymbackend.repository.CustomerRepository;
 import com.example.gymbackend.repository.ProductRepository;
 import com.example.gymbackend.repository.ProductSaleRepository;
 import com.example.gymbackend.util.AppTime;
+import com.example.gymbackend.util.DailyPassUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -56,13 +57,15 @@ public class ProductController {
             return ResponseEntity.badRequest().body(ApiResponse.error("El precio debe ser válido"));
         }
 
+        String category = dto.getCategory() != null && !dto.getCategory().isBlank() ? dto.getCategory().trim() : "Bebidas";
+        boolean isDailyPass = DailyPassUtil.isDailyPassCategory(category);
         Product p = new Product();
         p.setName(dto.getName().trim());
-        p.setCategory(dto.getCategory() != null && !dto.getCategory().isBlank() ? dto.getCategory().trim() : "Bebidas");
+        p.setCategory(category);
         p.setPrice(dto.getPrice());
         p.setCost(dto.getCost());
-        p.setTrackStock(Boolean.TRUE.equals(dto.getTrackStock()));
-        p.setStock(dto.getStock() != null ? dto.getStock() : 0);
+        p.setTrackStock(!isDailyPass && Boolean.TRUE.equals(dto.getTrackStock()));
+        p.setStock(isDailyPass ? 0 : (dto.getStock() != null ? dto.getStock() : 0));
         p.setIsActive(dto.getIsActive() != null ? dto.getIsActive() : true);
 
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -81,6 +84,10 @@ public class ProductController {
         if (dto.getCost() != null) p.setCost(dto.getCost());
         if (dto.getTrackStock() != null) p.setTrackStock(dto.getTrackStock());
         if (dto.getStock() != null) p.setStock(dto.getStock());
+        if (DailyPassUtil.isDailyPassCategory(p.getCategory())) {
+            p.setTrackStock(false);
+            p.setStock(0);
+        }
         if (dto.getIsActive() != null) p.setIsActive(dto.getIsActive());
 
         return ResponseEntity.ok(ApiResponse.success(toProductDTO(productRepository.save(p)), "Producto actualizado"));

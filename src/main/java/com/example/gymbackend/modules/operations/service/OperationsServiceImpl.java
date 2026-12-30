@@ -184,6 +184,8 @@ public class OperationsServiceImpl implements OperationsService {
         snap.setBranchName(branchName);
         snap.setMembershipRevenue(bdObj(pnl.get("membershipRevenue")));
         snap.setMembershipCount(intObj(pnl.get("membershipCount")));
+        snap.setDailyPassRevenue(bdObj(pnl.get("dailyPassRevenue")));
+        snap.setDailyPassCount(intObj(pnl.get("dailyPassCount")));
         snap.setProductRevenue(bdObj(pnl.get("productRevenue")));
         snap.setProductUnits(intObj(pnl.get("productUnits")));
         snap.setTotalOperatingRevenue(bdObj(pnl.get("totalOperatingRevenue")));
@@ -225,7 +227,7 @@ public class OperationsServiceImpl implements OperationsService {
         sb.append("BEGIN;\n");
         for (DwMonthlySnapshot s : all) {
             sb.append("INSERT INTO dw_monthly_snapshots (year_month, branch_key, branch_name, ")
-              .append("membership_revenue, membership_count, product_revenue, product_units, total_operating_revenue, ")
+              .append("membership_revenue, membership_count, daily_pass_revenue, daily_pass_count, product_revenue, product_units, total_operating_revenue, ")
               .append("product_cogs, internal_consumptions_cost, gross_profit, ")
               .append("fixed_expenses, payroll_expenses, honorarios_expenses, other_operating_expenses, total_operating_expenses, ")
               .append("operating_net_profit, operating_margin_pct, inventory_purchases_paid, ")
@@ -236,6 +238,8 @@ public class OperationsServiceImpl implements OperationsService {
               .append(sqlStr(s.getBranchName())).append(", ")
               .append(s.getMembershipRevenue()).append(", ")
               .append(s.getMembershipCount()).append(", ")
+              .append(s.getDailyPassRevenue() != null ? s.getDailyPassRevenue() : BigDecimal.ZERO).append(", ")
+              .append(s.getDailyPassCount() != null ? s.getDailyPassCount() : 0).append(", ")
               .append(s.getProductRevenue()).append(", ")
               .append(s.getProductUnits()).append(", ")
               .append(s.getTotalOperatingRevenue()).append(", ")
@@ -261,6 +265,8 @@ public class OperationsServiceImpl implements OperationsService {
               .append("branch_name = EXCLUDED.branch_name, ")
               .append("membership_revenue = EXCLUDED.membership_revenue, ")
               .append("membership_count = EXCLUDED.membership_count, ")
+              .append("daily_pass_revenue = EXCLUDED.daily_pass_revenue, ")
+              .append("daily_pass_count = EXCLUDED.daily_pass_count, ")
               .append("product_revenue = EXCLUDED.product_revenue, ")
               .append("product_units = EXCLUDED.product_units, ")
               .append("total_operating_revenue = EXCLUDED.total_operating_revenue, ")

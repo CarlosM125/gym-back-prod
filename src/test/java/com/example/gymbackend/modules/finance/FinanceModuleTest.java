@@ -378,4 +378,112 @@ class FinanceModuleTest {
         assertTrue(csv.contains("RETIRO_PROPIETARIO"));
         assertTrue(csv.contains("NO_AFECTA_PNL_PATRIMONIAL"));
     }
+
+    @Test
+    void dailyPassSeparation_splitsDailyPassesFromProductsAcrossCashPnlAndSriCsv() {
+        MembershipTransactionRepository txRepo = mock(MembershipTransactionRepository.class);
+        ProductSaleRepository saleRepo = mock(ProductSaleRepository.class);
+        AccessLogRepository accessRepo = mock(AccessLogRepository.class);
+        BranchRepository brRepo = mock(BranchRepository.class);
+        CashCloseReportRepository reportRepo = mock(CashCloseReportRepository.class);
+        ExpenseRepository expRepo = mock(ExpenseRepository.class);
+        ProductConsumptionRepository consRepo = mock(ProductConsumptionRepository.class);
+        OwnerEquityMovementRepository eqRepo = mock(OwnerEquityMovementRepository.class);
+        ResendEmailService emailSvc = mock(ResendEmailService.class);
+        PurchaseRepository purchRepo = mock(PurchaseRepository.class);
+        PayrollPaymentRepository payRepo = mock(PayrollPaymentRepository.class);
+        ProfessionalInvoiceRepository invRepo = mock(ProfessionalInvoiceRepository.class);
+
+        LocalDate today = LocalDate.of(2026, 12, 30);
+
+        MembershipTransaction memTx = new MembershipTransaction();
+        memTx.setId(1L);
+        memTx.setAmountPaid(35.0);
+        memTx.setPaymentMethod("EFECTIVO");
+        memTx.setTransactionDate(today.atTime(8, 30));
+
+        Product passProd = new Product();
+        passProd.setCategory("Pases Diarios");
+        passProd.setPrice(3.0);
+        ProductSale dailyPassSale = new ProductSale();
+        dailyPassSale.setId(2L);
+        dailyPassSale.setProduct(passProd);
+        dailyPassSale.setProductName("Pase Diario");
+        dailyPassSale.setCategory("Pases Diarios");
+        dailyPassSale.setQuantity(4);
+        dailyPassSale.setUnitPrice(3.0);
+        dailyPassSale.setTotalAmount(12.0);
+        dailyPassSale.setPaymentMethod("EFECTIVO");
+        dailyPassSale.setSaleDate(today);
+        dailyPassSale.setSaleDateTime(today.atTime(9, 15));
+        dailyPassSale.setCancelled(false);
+
+        Product waterProd = new Product();
+        waterProd.setCategory("Bebidas");
+        waterProd.setCost(0.40);
+        ProductSale waterSale = new ProductSale();
+        waterSale.setId(3L);
+        waterSale.setProduct(waterProd);
+        waterSale.setProductName("Agua 500ml");
+        waterSale.setCategory("Bebidas");
+        waterSale.setQuantity(5);
+        waterSale.setUnitPrice(1.0);
+        waterSale.setTotalAmount(5.0);
+        waterSale.setPaymentMethod("TRANSFERENCIA");
+        waterSale.setSaleDate(today);
+        waterSale.setSaleDateTime(today.atTime(10, 0));
+        waterSale.setCancelled(false);
+
+        when(txRepo.findForCashRegister(isNull(), any(), any())).thenReturn(List.of());
+        when(txRepo.findForCashRegister(isNull(), eq(today.atStartOfDay()), eq(today.plusDays(1).atStartOfDay())))
+                .thenReturn(List.of(memTx));
+        when(saleRepo.findByDateRangeAndBranch(any(), any(), isNull())).thenReturn(List.of());
+        when(saleRepo.findByDateRangeAndBranch(today, today, null)).thenReturn(List.of(dailyPassSale, waterSale));
+        when(expRepo.findForCashRegister(any(), any(), isNull())).thenReturn(List.of());
+        when(consRepo.findByDateRangeAndBranch(any(), any(), isNull())).thenReturn(List.of());
+        when(eqRepo.findForCashRegister(any(), any(), isNull())).thenReturn(List.of());
+        when(accessRepo.findFilteredLogs(any(), any(), isNull(), isNull())).thenReturn(List.of());
+        when(purchRepo.findFiltered(any(), any(), isNull(), isNull(), eq("PENDIENTE"))).thenReturn(List.of());
+        when(payRepo.findFiltered(any(), any(), isNull(), isNull())).thenReturn(List.of());
+        when(invRepo.findFiltered(any(), any(), isNull())).thenReturn(List.of());
+
+        CashRegisterServiceImpl cashService = new CashRegisterServiceImpl(
+                txRepo, saleRepo, accessRepo, brRepo, reportRepo, expRepo, consRepo, eqRepo, emailSvc);
+        Map<String, Object> summary = cashService.getCashSummary(today, today, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> totals = (Map<String, Object>) summary.get("totals");
+
+        assertEquals(35.0, totals.get("membershipTotal"));
+        assertEquals(12.0, totals.get("dailyPassTotal"));
+        assertEquals(4, totals.get("dailyPassCount"));
+        assertEquals(5.0, totals.get("productTotal"));
+        assertEquals(5, totals.get("productUnits"));
+        assertEquals(52.0, totals.get("grandTotal")); // 35 + 12 + 5
+        assertEquals(47.0, totals.get("cashTotal"));  // 35 + 12
+        assertEquals(5.0, totals.get("transferTotal"));
+
+        String emailHtml = cashService.renderDailyReportHtml(today, null);
+        assertTrue(emailHtml.contains("Pases Diarios"));
+        assertTrue(emailHtml.contains("$12.00"));
+
+        FinancialReportingServiceImpl reporting = new FinancialReportingServiceImpl(
+                txRepo, saleRepo, expRepo, consRepo, eqRepo, purchRepo, payRepo, invRepo);
+        Map<String, Object> pnlReport = reporting.getProfitAndLoss(today, today, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> pnl = (Map<String, Object>) pnlReport.get("pnl");
+
+        assertEquals(35.0, pnl.get("membershipRevenue"));
+        assertEquals(12.0, pnl.get("dailyPassRevenue"));
+        assertEquals(4, pnl.get("dailyPassCount"));
+        assertEquals(5.0, pnl.get("productRevenue"));
+        assertEquals(52.0, pnl.get("totalOperatingRevenue"));
+        assertEquals(2.0, pnl.get("productCogs")); // Only 5 waters * 0.40, zero COGS for daily passes
+
+        String salesCsv = reporting.exportSriCsv("SALES", today, today, null);
+        assertTrue(salesCsv.contains("PASE_DIARIO"));
+        assertTrue(salesCsv.contains("PRODUCTO"));
+
+        String pnlCsv = reporting.exportSriCsv("PNL_SUMMARY", today, today, null);
+        assertTrue(pnlCsv.contains("Ingresos por Pases Diarios"));
+    }
 }
