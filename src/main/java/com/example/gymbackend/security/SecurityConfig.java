@@ -63,8 +63,9 @@ public class SecurityConfig {
                 // Automated & manual daily cash close email endpoints
                 .requestMatchers(HttpMethod.POST, "/api/v1/cash-register/send-daily-report").hasAnyRole("CRON", "ADMIN_TI", "ADMIN_GYM")
                 .requestMatchers("/api/v1/cash-register/daily-report/preview", "/api/v1/cash-register/reports").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
-                // All analytics endpoints require ADMIN level
+                // All analytics endpoints & membership payment cancellations require ADMIN level
                 .requestMatchers(HttpMethod.GET, "/api/v1/memberships/historical-stats").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/memberships/transactions/*/cancel").hasAnyRole("ADMIN_TI", "ADMIN_GYM")
                 // General authenticated ERP routes (strictly exclude ROLE_KIOSK)
                 .anyRequest().hasAnyRole("EMPLOYEE", "ADMIN_GYM", "ADMIN_TI")
             )

@@ -62,6 +62,8 @@ public class CashRegisterServiceImpl implements CashRegisterService {
                 startDt, endExclusiveDt.minusNanos(1), branchId, null);
 
         double membershipTotal = 0;
+        int activeMembershipCount = 0;
+        int cancelledMembershipCount = 0;
         double dailyPassTotal = 0;
         int dailyPassCount = 0;
         int activeDailyPassSalesCount = 0;
@@ -78,17 +80,23 @@ public class CashRegisterServiceImpl implements CashRegisterService {
 
         List<Map<String, Object>> membershipItems = new ArrayList<>();
         for (MembershipTransaction tx : membershipTxs) {
+            boolean isCancelled = Boolean.TRUE.equals(tx.getCancelled());
             double amount = tx.getAmountPaid() != null ? tx.getAmountPaid() : 0.0;
             String method = (tx.getPaymentMethod() != null && !tx.getPaymentMethod().isBlank())
                     ? tx.getPaymentMethod().toUpperCase()
                     : "EFECTIVO";
 
-            membershipTotal += amount;
-            switch (method) {
-                case "EFECTIVO" -> cashTotal += amount;
-                case "TRANSFERENCIA" -> transferTotal += amount;
-                case "TARJETA" -> cardTotal += amount;
-                default -> otherTotal += amount;
+            if (!isCancelled) {
+                membershipTotal += amount;
+                activeMembershipCount++;
+                switch (method) {
+                    case "EFECTIVO" -> cashTotal += amount;
+                    case "TRANSFERENCIA" -> transferTotal += amount;
+                    case "TARJETA" -> cardTotal += amount;
+                    default -> otherTotal += amount;
+                }
+            } else {
+                cancelledMembershipCount++;
             }
 
             LocalDateTime recordedDt = tx.getCreatedAt() != null ? tx.getCreatedAt() : tx.getTransactionDate();
@@ -108,6 +116,9 @@ public class CashRegisterServiceImpl implements CashRegisterService {
             row.put("paymentMethod", method);
             row.put("branchName", tx.getBranch() != null ? tx.getBranch().getName() : null);
             row.put("recordedBy", tx.getRecordedBy());
+            row.put("cancelled", isCancelled);
+            row.put("cancelReason", tx.getCancelReason());
+            row.put("cancelledBy", tx.getCancelledBy());
             membershipItems.add(row);
         }
 
@@ -379,7 +390,8 @@ public class CashRegisterServiceImpl implements CashRegisterService {
 
         Map<String, Object> totals = new HashMap<>();
         totals.put("membershipTotal", round2(membershipTotal));
-        totals.put("membershipCount", membershipTxs.size());
+        totals.put("membershipCount", activeMembershipCount);
+        totals.put("cancelledMembershipCount", cancelledMembershipCount);
         totals.put("dailyPassTotal", round2(dailyPassTotal));
         totals.put("dailyPassCount", dailyPassCount);
         totals.put("dailyPassSalesCount", activeDailyPassSalesCount);
@@ -651,7 +663,13 @@ public class CashRegisterServiceImpl implements CashRegisterService {
         }
 
         // Memberships Detail
-        sb.append("<h3 style=\"margin:0 0 8px 0;font-size:15px;border-bottom:1px solid #e4e4e7;padding-bottom:6px;\">Cobros de Membresías (").append(memberships.size()).append(")</h3>");
+        sb.append("<h3 style=\"margin:0 0 8px 0;font-size:15px;border-bottom:1px solid #e4e4e7;padding-bottom:6px;\">Cobros de Membresías (")
+                .append(totals.get("membershipCount")).append(" activos");
+        int cancelledMemCount = ((Number) totals.getOrDefault("cancelledMembershipCount", 0)).intValue();
+        if (cancelledMemCount > 0) {
+            sb.append(", ").append(cancelledMemCount).append(" anulados");
+        }
+        sb.append(")</h3>");
         if (memberships.isEmpty()) {
             sb.append("<p style=\"font-size:13px;color:#71717a;margin:6px 0 18px 0;\">No hubo cobros de membresías en esta fecha.</p>");
         } else {
@@ -661,16 +679,21 @@ public class CashRegisterServiceImpl implements CashRegisterService {
                 LocalDateTime dt = (LocalDateTime) m.get("dateTime");
                 String timeStr = dt != null ? dt.format(TIME_FMT) : "—";
                 boolean differs = Boolean.TRUE.equals(m.get("startDateDiffers"));
-                sb.append("<tr style=\"border-bottom:1px solid #f4f4f5;\">")
+                boolean cancelled = Boolean.TRUE.equals(m.get("cancelled"));
+                String rowStyle = cancelled ? "color:#a1a1aa;text-decoration:line-through;" : "";
+                sb.append("<tr style=\"border-bottom:1px solid #f4f4f5;").append(rowStyle).append("\">")
                         .append("<td style=\"color:#52525b;white-space:nowrap;\">").append(timeStr).append("</td>")
                         .append("<td><strong>").append(escapeHtml(String.valueOf(m.get("customerName")))).append("</strong><br/>")
                         .append("<span style=\"color:#52525b;font-size:12px;\">").append(escapeHtml(String.valueOf(m.get("planName"))));
                 if (differs && m.get("membershipStartDate") != null) {
                     sb.append(" (inicio plan: ").append(m.get("membershipStartDate")).append(")");
                 }
+                if (cancelled && m.get("cancelReason") != null && !String.valueOf(m.get("cancelReason")).isBlank()) {
+                    sb.append(" — Motivo: ").append(escapeHtml(String.valueOf(m.get("cancelReason"))));
+                }
                 sb.append("</span></td>")
-                        .append("<td>").append(escapeHtml(String.valueOf(m.get("paymentMethod")))).append("</td>")
-                        .append("<td style=\"text-align:right;font-weight:bold;color:#16a34a;\">").append(fmtMoney(m.get("amountPaid"))).append("</td>")
+                        .append("<td>").append(cancelled ? "ANULADA" : escapeHtml(String.valueOf(m.get("paymentMethod")))).append("</td>")
+                        .append("<td style=\"text-align:right;font-weight:bold;color:").append(cancelled ? "#71717a" : "#16a34a").append(";\">").append(fmtMoney(m.get("amountPaid"))).append("</td>")
                         .append("</tr>");
             }
             sb.append("</table>");

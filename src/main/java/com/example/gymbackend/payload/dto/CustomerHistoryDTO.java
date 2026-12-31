@@ -19,4 +19,8 @@ public class CustomerHistoryDTO {
     private String paymentMethod;
     private String recordedBy;
     private String branchName;
+    private Boolean cancelled;
+    private String cancelReason;
+    private String cancelledBy;
+    private LocalDateTime cancelledAt;
 }

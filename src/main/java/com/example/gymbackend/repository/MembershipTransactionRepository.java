@@ -13,7 +13,7 @@ public interface MembershipTransactionRepository extends JpaRepository<Membershi
 
     @Query(value = "SELECT EXTRACT(MONTH FROM transaction_date) as month, SUM(amount_paid) as revenue, COUNT(*) as signups " +
             "FROM membership_transactions " +
-            "WHERE EXTRACT(YEAR FROM transaction_date) = :year " +
+            "WHERE EXTRACT(YEAR FROM transaction_date) = :year AND COALESCE(cancelled, false) = false " +
             "GROUP BY EXTRACT(MONTH FROM transaction_date) " +
             "ORDER BY month ASC", nativeQuery = true)
     List<Object[]> findFinancialStatsByYear(@Param("year") int year);
@@ -24,11 +24,13 @@ public interface MembershipTransactionRepository extends JpaRepository<Membershi
     @Query(value = "SELECT p.name as planName, COUNT(DISTINCT t.customer_id) as clients, SUM(t.amount_paid) as revenue " +
             "FROM membership_transactions t " +
             "JOIN membership_plans p ON t.plan_id = p.id " +
+            "WHERE COALESCE(t.cancelled, false) = false " +
             "GROUP BY p.name " +
             "ORDER BY revenue DESC", nativeQuery = true)
     List<Object[]> findRevenueByPlan();
 
     @Query("SELECT t FROM MembershipTransaction t WHERE " +
+           "COALESCE(t.cancelled, false) = false AND " +
            "(:branchId IS NULL OR t.branch.id = :branchId) AND " +
            "(:planId IS NULL OR t.plan.id = :planId) AND " +
            "(cast(:startDate as timestamp) IS NULL OR t.transactionDate >= :startDate) AND " +

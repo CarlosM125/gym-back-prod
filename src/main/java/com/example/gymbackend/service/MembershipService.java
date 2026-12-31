@@ -22,4 +22,5 @@ public interface MembershipService {
             Long planId,
             String status);
     List<com.example.gymbackend.payload.dto.CustomerHistoryDTO> getCustomerHistory(Long customerId);
+    com.example.gymbackend.payload.dto.CustomerHistoryDTO cancelTransaction(Long transactionId, String reason);
 }

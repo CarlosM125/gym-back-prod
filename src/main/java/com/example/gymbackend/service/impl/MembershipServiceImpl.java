@@ -160,10 +160,34 @@ public class MembershipServiceImpl implements MembershipService {
                 ? dto.getPaymentMethod().trim().toUpperCase()
                 : "EFECTIVO";
 
+        // Validar renovación de membresías vigentes: no permitir solapamiento antes de su fecha de finalización
+        List<Membership> existing = customer.getId() != null
+                ? membershipRepository.findByCustomerId(customer.getId())
+                : java.util.Collections.emptyList();
+
+        Membership currentActive = existing.stream()
+                .filter(m -> "ACTIVE".equals(m.getStatus()) && m.getEndDate() != null)
+                .filter(m -> {
+                    boolean dateStillActive = m.getEndDate().isAfter(today);
+                    int used = m.getEntriesUsed() != null ? m.getEntriesUsed() : 0;
+                    boolean entriesExhausted = m.getMaxEntries() != null && used >= m.getMaxEntries();
+                    return dateStillActive && !entriesExhausted;
+                })
+                .max(java.util.Comparator.comparing(Membership::getEndDate))
+                .orElse(null);
+
+        if (currentActive != null && txDate.isBefore(currentActive.getEndDate())) {
+            throw new IllegalArgumentException(
+                    "Este cliente tiene una membresía activa vigente hasta el " + currentActive.getEndDate()
+                            + ". No puedes renovar en una fecha anterior; para renovar anticipadamente usa una fecha igual o posterior al "
+                            + currentActive.getEndDate() + ".");
+        }
+
         // Prevenir duplicados exactos (Idempotencia por doble clic en el mismo día)
         if (customer.getId() != null) {
             final MembershipPlan finalPlan = plan;
             boolean duplicateExists = transactionRepository.findByCustomerId(customer.getId()).stream()
+                    .filter(t -> !Boolean.TRUE.equals(t.getCancelled()))
                     .anyMatch(t ->
                         t.getTransactionDate() != null &&
                         t.getTransactionDate().toLocalDate().equals(txDate) &&
@@ -172,15 +196,21 @@ public class MembershipServiceImpl implements MembershipService {
                     );
 
             if (duplicateExists) {
-                Membership active = membershipRepository.findByCustomerId(customer.getId()).stream()
+                Membership active = existing.stream()
                         .filter(m -> "ACTIVE".equals(m.getStatus()))
                         .findFirst().orElse(null);
                 if (active != null) return mapToDTO(active);
             }
         }
 
+        // Si renueva anticipadamente un plan por cupos con ingresos pendientes, trasladar cupos restantes
+        int carryOverEntries = 0;
+        if (currentActive != null && currentActive.getMaxEntries() != null) {
+            int used = currentActive.getEntriesUsed() != null ? currentActive.getEntriesUsed() : 0;
+            carryOverEntries = Math.max(0, currentActive.getMaxEntries() - used);
+        }
+
         // Cancel existing active memberships
-        List<Membership> existing = membershipRepository.findByCustomerId(customer.getId());
         for (Membership m : existing) {
             if ("ACTIVE".equals(m.getStatus())) {
                 m.setStatus("CANCELLED");
@@ -188,13 +218,17 @@ public class MembershipServiceImpl implements MembershipService {
             }
         }
 
+        Integer newMaxEntries = (plan != null && plan.getMaxEntries() != null)
+                ? plan.getMaxEntries() + carryOverEntries
+                : null;
+
         Membership newMembership = new Membership();
         newMembership.setCustomer(customer);
         newMembership.setBranch(branch);
         newMembership.setPlan(plan);
         newMembership.setStartDate(txDate);
         newMembership.setEndDate(endDate);
-        newMembership.setMaxEntries(plan != null ? plan.getMaxEntries() : null);
+        newMembership.setMaxEntries(newMaxEntries);
         newMembership.setEntriesUsed(0);
         newMembership.setStatus("ACTIVE");
         Membership saved = membershipRepository.save(newMembership);
@@ -224,6 +258,7 @@ public class MembershipServiceImpl implements MembershipService {
         MembershipPlan plan = activeMembership.getPlan();
         if (plan == null) {
             MembershipTransaction tx = transactionRepository.findByCustomerId(customerId).stream()
+                    .filter(t -> !Boolean.TRUE.equals(t.getCancelled()))
                     .max((t1, t2) -> t1.getTransactionDate().compareTo(t2.getTransactionDate()))
                     .orElse(null);
             if (tx != null) plan = tx.getPlan();
@@ -398,6 +433,7 @@ public class MembershipServiceImpl implements MembershipService {
             // Find plan name via transaction, since Membership doesn't store plan directly
             // For simplicity, we just look at the customer's last transaction
             MembershipTransaction lastTx = transactionRepository.findByCustomerId(m.getCustomer().getId()).stream()
+                    .filter(t -> !Boolean.TRUE.equals(t.getCancelled()))
                     .max((t1, t2) -> t1.getTransactionDate().compareTo(t2.getTransactionDate()))
                     .orElse(null);
             
@@ -594,15 +630,62 @@ public class MembershipServiceImpl implements MembershipService {
     public List<com.example.gymbackend.payload.dto.CustomerHistoryDTO> getCustomerHistory(Long customerId) {
         return transactionRepository.findByCustomerId(customerId).stream()
                 .sorted((t1, t2) -> t2.getTransactionDate().compareTo(t1.getTransactionDate()))
-                .map(t -> com.example.gymbackend.payload.dto.CustomerHistoryDTO.builder()
-                        .transactionId(t.getId())
-                        .transactionDate(t.getTransactionDate())
-                        .planName(t.getPlan() != null ? t.getPlan().getName() : "N/A")
-                        .amountPaid(t.getAmountPaid())
-                        .paymentMethod(t.getPaymentMethod() != null ? t.getPaymentMethod() : "EFECTIVO")
-                        .recordedBy(t.getRecordedBy())
-                        .branchName(t.getBranch() != null ? t.getBranch().getName() : "N/A")
-                        .build())
+                .map(this::mapHistoryToDTO)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public com.example.gymbackend.payload.dto.CustomerHistoryDTO cancelTransaction(Long transactionId, String reason) {
+        MembershipTransaction tx = transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new IllegalArgumentException("Cobro de membresía no encontrado"));
+
+        if (Boolean.TRUE.equals(tx.getCancelled())) {
+            return mapHistoryToDTO(tx);
+        }
+
+        String trimmedReason = (reason != null) ? reason.trim() : "";
+        if (trimmedReason.isBlank()) {
+            throw new IllegalArgumentException("Debes indicar un motivo para anular el cobro de membresía.");
+        }
+        if (trimmedReason.length() > 300) {
+            trimmedReason = trimmedReason.substring(0, 300);
+        }
+
+        String actor = resolveCurrentUsername();
+        tx.setCancelled(true);
+        tx.setCancelReason(trimmedReason);
+        tx.setCancelledBy(actor);
+        tx.setCancelledAt(AppTime.now());
+        MembershipTransaction saved = transactionRepository.save(tx);
+
+        Map<String, Object> auditOld = new java.util.LinkedHashMap<>();
+        auditOld.put("cancelled", false);
+        auditOld.put("amountPaid", saved.getAmountPaid());
+        auditOld.put("paymentMethod", saved.getPaymentMethod());
+
+        Map<String, Object> auditNew = new java.util.LinkedHashMap<>();
+        auditNew.put("cancelled", true);
+        auditNew.put("cancelReason", trimmedReason);
+        auditNew.put("cancelledBy", actor);
+        auditLogService.record("membership_transactions", saved.getId(), "CANCEL", auditOld, auditNew);
+
+        return mapHistoryToDTO(saved);
+    }
+
+    private com.example.gymbackend.payload.dto.CustomerHistoryDTO mapHistoryToDTO(MembershipTransaction t) {
+        return com.example.gymbackend.payload.dto.CustomerHistoryDTO.builder()
+                .transactionId(t.getId())
+                .transactionDate(t.getTransactionDate())
+                .planName(t.getPlan() != null ? t.getPlan().getName() : "N/A")
+                .amountPaid(t.getAmountPaid())
+                .paymentMethod(t.getPaymentMethod() != null ? t.getPaymentMethod() : "EFECTIVO")
+                .recordedBy(t.getRecordedBy())
+                .branchName(t.getBranch() != null ? t.getBranch().getName() : "N/A")
+                .cancelled(Boolean.TRUE.equals(t.getCancelled()))
+                .cancelReason(t.getCancelReason())
+                .cancelledBy(t.getCancelledBy())
+                .cancelledAt(t.getCancelledAt())
+                .build();
     }
 }

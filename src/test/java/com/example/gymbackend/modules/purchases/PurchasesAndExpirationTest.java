@@ -1,8 +1,12 @@
 package com.example.gymbackend.modules.purchases;
 
+import com.example.gymbackend.model.Branch;
 import com.example.gymbackend.model.Customer;
 import com.example.gymbackend.model.Membership;
+import com.example.gymbackend.model.MembershipPlan;
 import com.example.gymbackend.model.Product;
+import com.example.gymbackend.payload.dto.MembershipDTO;
+import com.example.gymbackend.service.impl.MembershipServiceImpl;
 import com.example.gymbackend.modules.finance.dto.ExpenseDTO;
 import com.example.gymbackend.modules.finance.service.FinanceService;
 import com.example.gymbackend.modules.purchases.dto.PurchaseDTO;
@@ -222,5 +226,102 @@ class PurchasesAndExpirationTest {
         assertEquals("AJUSTE_ENTRADA", mov.getMovementType());
         assertEquals(4, mov.getStockBefore());
         assertEquals(10, mov.getStockAfter());
+    }
+
+    @Test
+    void renewActiveMembership_blocksBeforeEndDateAndAllowsOnOrAfterEndDate() {
+        MembershipRepository memRepo = mock(MembershipRepository.class);
+        CustomerRepository custRepo = mock(CustomerRepository.class);
+        BranchRepository brRepo = mock(BranchRepository.class);
+        MembershipPlanRepository planRepo = mock(MembershipPlanRepository.class);
+        MembershipTransactionRepository txRepo = mock(MembershipTransactionRepository.class);
+        AuditLogService auditSvc = mock(AuditLogService.class);
+
+        MembershipServiceImpl membershipService = new MembershipServiceImpl(
+                memRepo, custRepo, brRepo, planRepo, txRepo, auditSvc);
+
+        LocalDate today = AppTime.today();
+        LocalDate activeEnd = today.plusDays(10);
+
+        Customer customer = new Customer();
+        customer.setId(5L);
+        customer.setFullName("Juan Activo");
+        customer.setDocumentId("1799999999");
+
+        Branch branch = new Branch();
+        branch.setId(1L);
+        branch.setName("Principal");
+
+        MembershipPlan monthlyPlan = new MembershipPlan();
+        monthlyPlan.setId(2L);
+        monthlyPlan.setName("Mensual");
+        monthlyPlan.setDurationUnit("MONTHS");
+        monthlyPlan.setDurationMonths(1);
+        monthlyPlan.setPriceAmount(35.0);
+
+        Membership activeMem = new Membership();
+        activeMem.setId(100L);
+        activeMem.setCustomer(customer);
+        activeMem.setBranch(branch);
+        activeMem.setPlan(monthlyPlan);
+        activeMem.setStartDate(today.minusDays(20));
+        activeMem.setEndDate(activeEnd);
+        activeMem.setStatus("ACTIVE");
+
+        when(custRepo.findByDocumentId("1799999999")).thenReturn(Optional.of(customer));
+        when(brRepo.findById(1L)).thenReturn(Optional.of(branch));
+        when(planRepo.findById(2L)).thenReturn(Optional.of(monthlyPlan));
+        when(memRepo.findByCustomerId(5L)).thenReturn(List.of(activeMem));
+        when(txRepo.findByCustomerId(5L)).thenReturn(List.of());
+        when(memRepo.save(any(Membership.class))).thenAnswer(inv -> {
+            Membership m = inv.getArgument(0);
+            if (m.getId() == null) m.setId(101L);
+            return m;
+        });
+
+        // 1. Intento de renovar ANTES de que finalice la membresía activa -> BLOQUEADO
+        MembershipDTO overlappingReq = MembershipDTO.builder()
+                .documentId("1799999999")
+                .customerFullName("Juan Activo")
+                .branchId(1L)
+                .planId(2L)
+                .amountPaid(35.0)
+                .startDate(today)
+                .paymentMethod("EFECTIVO")
+                .build();
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> membershipService.createOrRenewMembership(overlappingReq));
+        assertTrue(ex.getMessage().contains(activeEnd.toString()));
+
+        // 2. Renovación anticipada iniciando exactamente el día de finalización (activeEnd) -> PERMITIDA
+        MembershipDTO scheduledReq = MembershipDTO.builder()
+                .documentId("1799999999")
+                .customerFullName("Juan Activo")
+                .branchId(1L)
+                .planId(2L)
+                .amountPaid(35.0)
+                .startDate(activeEnd)
+                .paymentMethod("EFECTIVO")
+                .build();
+        MembershipDTO renewed = membershipService.createOrRenewMembership(scheduledReq);
+        assertEquals(activeEnd, renewed.getStartDate());
+        assertEquals(activeEnd.plusMonths(1), renewed.getEndDate());
+        assertEquals("ACTIVE", renewed.getStatus());
+
+        // 3. Plan por cupos agotados (20/20 usados aunque falten días) -> PERMITIDA hoy mismo
+        activeMem.setStatus("ACTIVE");
+        activeMem.setMaxEntries(20);
+        activeMem.setEntriesUsed(20);
+        MembershipDTO exhaustedReq = MembershipDTO.builder()
+                .documentId("1799999999")
+                .customerFullName("Juan Activo")
+                .branchId(1L)
+                .planId(2L)
+                .amountPaid(35.0)
+                .startDate(today)
+                .paymentMethod("EFECTIVO")
+                .build();
+        MembershipDTO renewedExhausted = membershipService.createOrRenewMembership(exhaustedReq);
+        assertEquals(today, renewedExhausted.getStartDate());
     }
 }

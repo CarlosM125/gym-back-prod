@@ -144,8 +144,9 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
         Map<String, BranchAgg> branchMap = new LinkedHashMap<>();
         Map<String, CategoryAgg> catMap = new LinkedHashMap<>();
 
-        // 1. Membresías
+        // 1. Membresías (ignora cobros anulados)
         for (MembershipTransaction tx : memberships) {
+            if (Boolean.TRUE.equals(tx.getCancelled())) continue;
             BigDecimal amt = bd(tx.getAmountPaid());
             t.membershipRevenue = t.membershipRevenue.add(amt);
             t.membershipCount++;
@@ -375,6 +376,7 @@ public class FinancialReportingServiceImpl implements FinancialReportingService 
         List<MembershipTransaction> memberships = membershipTransactionRepository.findForCashRegister(
                 branchId, start.atStartOfDay(), end.plusDays(1).atStartOfDay());
         for (MembershipTransaction tx : memberships) {
+            if (Boolean.TRUE.equals(tx.getCancelled())) continue;
             LocalDate dt = tx.getCreatedAt() != null ? tx.getCreatedAt().toLocalDate()
                     : (tx.getTransactionDate() != null ? tx.getTransactionDate().toLocalDate() : start);
             sb.append(csvRow(

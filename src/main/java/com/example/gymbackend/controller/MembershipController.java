@@ -97,4 +97,15 @@ public class MembershipController {
     public ResponseEntity<ApiResponse<List<com.example.gymbackend.payload.dto.CustomerHistoryDTO>>> getCustomerHistory(@PathVariable Long customerId) {
         return ResponseEntity.ok(ApiResponse.success(membershipService.getCustomerHistory(customerId), "Customer history loaded"));
     }
+
+    @PutMapping("/transactions/{id}/cancel")
+    public ResponseEntity<ApiResponse<com.example.gymbackend.payload.dto.CustomerHistoryDTO>> cancelTransaction(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> payload) {
+        String reason = payload != null ? payload.get("reason") : null;
+        return ResponseEntity.ok(ApiResponse.success(
+                membershipService.cancelTransaction(id, reason),
+                "Cobro de membresía anulado correctamente"
+        ));
+    }
 }

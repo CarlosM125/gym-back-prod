@@ -486,4 +486,80 @@ class FinanceModuleTest {
         String pnlCsv = reporting.exportSriCsv("PNL_SUMMARY", today, today, null);
         assertTrue(pnlCsv.contains("Ingresos por Pases Diarios"));
     }
+
+    @Test
+    void cancelledMembershipTransaction_isExcludedFromCashRegisterPnlAndSriCsv() {
+        MembershipTransactionRepository txRepo = mock(MembershipTransactionRepository.class);
+        ProductSaleRepository saleRepo = mock(ProductSaleRepository.class);
+        AccessLogRepository accessRepo = mock(AccessLogRepository.class);
+        BranchRepository brRepo = mock(BranchRepository.class);
+        CashCloseReportRepository reportRepo = mock(CashCloseReportRepository.class);
+        ExpenseRepository expRepo = mock(ExpenseRepository.class);
+        ProductConsumptionRepository consRepo = mock(ProductConsumptionRepository.class);
+        OwnerEquityMovementRepository eqRepo = mock(OwnerEquityMovementRepository.class);
+        ResendEmailService emailSvc = mock(ResendEmailService.class);
+        PurchaseRepository purchRepo = mock(PurchaseRepository.class);
+        PayrollPaymentRepository payRepo = mock(PayrollPaymentRepository.class);
+        ProfessionalInvoiceRepository invRepo = mock(ProfessionalInvoiceRepository.class);
+
+        LocalDate today = LocalDate.of(2026, 12, 30);
+
+        MembershipTransaction validTx = new MembershipTransaction();
+        validTx.setId(1L);
+        validTx.setAmountPaid(35.0);
+        validTx.setPaymentMethod("EFECTIVO");
+        validTx.setTransactionDate(today.atTime(9, 0));
+        validTx.setCancelled(false);
+
+        MembershipTransaction errTx = new MembershipTransaction();
+        errTx.setId(2L);
+        errTx.setAmountPaid(300.0);
+        errTx.setPaymentMethod("EFECTIVO");
+        errTx.setTransactionDate(today.atTime(10, 0));
+        errTx.setCancelled(true);
+        errTx.setCancelReason("Error al crear cliente duplicado");
+
+        when(txRepo.findForCashRegister(isNull(), any(), any())).thenReturn(List.of());
+        when(txRepo.findForCashRegister(isNull(), eq(today.atStartOfDay()), eq(today.plusDays(1).atStartOfDay())))
+                .thenReturn(List.of(validTx, errTx));
+        when(saleRepo.findByDateRangeAndBranch(any(), any(), isNull())).thenReturn(List.of());
+        when(expRepo.findForCashRegister(any(), any(), isNull())).thenReturn(List.of());
+        when(consRepo.findByDateRangeAndBranch(any(), any(), isNull())).thenReturn(List.of());
+        when(eqRepo.findForCashRegister(any(), any(), isNull())).thenReturn(List.of());
+        when(accessRepo.findFilteredLogs(any(), any(), isNull(), isNull())).thenReturn(List.of());
+        when(purchRepo.findFiltered(any(), any(), isNull(), isNull(), eq("PENDIENTE"))).thenReturn(List.of());
+        when(payRepo.findFiltered(any(), any(), isNull(), isNull())).thenReturn(List.of());
+        when(invRepo.findFiltered(any(), any(), isNull())).thenReturn(List.of());
+
+        CashRegisterServiceImpl cashService = new CashRegisterServiceImpl(
+                txRepo, saleRepo, accessRepo, brRepo, reportRepo, expRepo, consRepo, eqRepo, emailSvc);
+        Map<String, Object> summary = cashService.getCashSummary(today, today, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> totals = (Map<String, Object>) summary.get("totals");
+
+        // El cobro anulado de $300 NO suma en caja ni en total de membresías
+        assertEquals(35.0, totals.get("membershipTotal"));
+        assertEquals(1, totals.get("membershipCount"));
+        assertEquals(1, totals.get("cancelledMembershipCount"));
+        assertEquals(35.0, totals.get("grandTotal"));
+        assertEquals(35.0, totals.get("cashTotal"));
+
+        String html = cashService.renderDailyReportHtml(today, null);
+        assertTrue(html.contains("ANULADA"));
+        assertTrue(html.contains("Error al crear cliente duplicado"));
+
+        FinancialReportingServiceImpl reporting = new FinancialReportingServiceImpl(
+                txRepo, saleRepo, expRepo, consRepo, eqRepo, purchRepo, payRepo, invRepo);
+        Map<String, Object> pnlReport = reporting.getProfitAndLoss(today, today, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> pnl = (Map<String, Object>) pnlReport.get("pnl");
+
+        assertEquals(35.0, pnl.get("membershipRevenue"));
+        assertEquals(1, pnl.get("membershipCount"));
+        assertEquals(35.0, pnl.get("totalOperatingRevenue"));
+
+        String salesCsv = reporting.exportSriCsv("SALES", today, today, null);
+        assertTrue(salesCsv.contains("35.00"));
+        assertFalse(salesCsv.contains("300.00"));
+    }
 }
